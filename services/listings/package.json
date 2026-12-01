@@ -1,0 +1,24 @@
+{
+  "name": "@khat/listings",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "relay": "node dist/relay.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@khat/contracts": "*",
+    "@khat/platform": "*",
+    "express": "^5.1.0",
+    "file-type": "^21.0.0",
+    "mongoose": "^8.18.0",
+    "multer": "^2.0.2",
+    "sharp": "^0.34.3",
+    "zod": "^3.25.76"
+  }
+}
