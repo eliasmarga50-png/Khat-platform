@@ -83,11 +83,15 @@ function assertOwner(supply: SupplyDocument, userId: string): void {
   if (supply.representativeId.toString() !== userId) throw AppError.forbidden();
 }
 
-function filtersForList(runtime: ListingsRuntime, req: Request) {
+function filtersForList(_runtime: ListingsRuntime, req: Request) {
   const query = req.validated.query as z.infer<typeof supplyQuerySchema>;
   const now = new Date();
   const filter: Record<string, unknown> = {};
+  const exprClauses: Record<string, unknown>[] = [];
   const role = req.auth!.role;
+  const isCurrentView =
+    role === 'EXPORTER' || (role === 'FARMER_REP' && query.view === 'current') || (role === 'ADMIN' && query.view === 'current');
+
   if (role === 'FARMER_REP') {
     if (query.view === 'all') throw AppError.forbidden();
     filter.representativeId = new mongoose.Types.ObjectId(req.auth!.sub);
@@ -107,13 +111,32 @@ function filtersForList(runtime: ListingsRuntime, req: Request) {
   } else {
     throw AppError.forbidden();
   }
+  if (isCurrentView) {
+    exprClauses.push({
+      $gt: [{ $subtract: ['$quantityGrams', { $add: ['$reservedGrams', '$soldGrams'] }] }, 0],
+    });
+  }
   if (query.stationId) filter.stationId = new mongoose.Types.ObjectId(query.stationId);
-  if (query.minQuantityGrams) filter.quantityGrams = { $gte: query.minQuantityGrams };
+  if (query.minQuantityGrams) {
+    exprClauses.push({
+      $gte: [
+        { $subtract: ['$quantityGrams', { $add: ['$reservedGrams', '$soldGrams'] }] },
+        query.minQuantityGrams,
+      ],
+    });
+  }
   if (query.availableBy) filter.availableAt = { $lte: new Date(query.availableBy) };
-  if (query.status && (role === 'ADMIN' || role === 'FARMER_REP')) filter.status = query.status;
+  if (query.status && (role === 'ADMIN' || role === 'FARMER_REP') && !isCurrentView) {
+    filter.status = query.status;
+  }
   if (query.q) {
     const regex = new RegExp(escapeRegex(query.q), 'i');
     filter.$or = [{ notes: regex }, { stationName: regex }];
+  }
+  if (exprClauses.length === 1) {
+    filter.$expr = exprClauses[0];
+  } else if (exprClauses.length > 1) {
+    filter.$expr = { $and: exprClauses };
   }
   const sort: Record<string, 1 | -1> = {
     [query.sort]: query.order === 'asc' ? 1 : -1,
@@ -292,8 +315,14 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
       if (role === 'FARMER_REP' && supply.representativeId.toString() !== req.auth!.sub) {
         throw AppError.forbidden();
       }
-      if (role === 'EXPORTER' && effectiveSupplyStatus(supply) === 'EXPIRED') {
-        throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'This supply listing has expired');
+      if (role === 'EXPORTER') {
+        const eff = effectiveSupplyStatus(supply);
+        if (eff === 'EXPIRED') {
+          throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'This supply listing has expired');
+        }
+        if (!['ACTIVE', 'PARTIALLY_RESERVED'].includes(eff)) {
+          throw AppError.forbidden('Supply listing is not available');
+        }
       }
       if (!['FARMER_REP', 'EXPORTER', 'ADMIN'].includes(role)) throw AppError.forbidden();
       res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
@@ -382,8 +411,8 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
           await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
         );
       }
-      if (supply.status !== 'DRAFT') {
-        throw AppError.invalidTransition('Only draft listings can be published');
+      if (!['DRAFT', 'SUSPENDED'].includes(supply.status)) {
+        throw AppError.invalidTransition('Only draft or suspended listings can be published');
       }
       if (supply.quantityGrams - supply.reservedGrams - supply.soldGrams <= 0) {
         throw AppError.conflict('Listing has no available quantity');
@@ -417,6 +446,124 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
             expiresAt: supply.expiresAt.toISOString(),
           },
           req.header('x-correlation-id') ?? 'supply-publish',
+        ),
+      );
+      res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
+    }),
+  );
+
+  router.post(
+    `/api/v1${Routes.supplies.suspend(':id')}`,
+    auth,
+    validate({ params: idParams, body: withdrawSchema }),
+    asyncHandler(async (req, res) => {
+      const body = validatedBody(req, withdrawSchema);
+      if (!['FARMER_REP', 'ADMIN'].includes(req.auth!.role)) throw AppError.forbidden();
+      const supply = await runtime.db.models.Supply.findById(req.params.id);
+      if (!supply) throw AppError.notFound('Supply listing not found');
+      if (req.auth!.role === 'FARMER_REP') {
+        assertOwner(supply, req.auth!.sub);
+      }
+      if (supply.status === 'SUSPENDED') {
+        return res.json(
+          await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
+        );
+      }
+      if (['WITHDRAWN', 'SOLD_OUT', 'CLOSED', 'EXPIRED'].includes(effectiveSupplyStatus(supply))) {
+        throw AppError.invalidTransition('Listing cannot be suspended in its current state');
+      }
+      if (supply.reservedGrams > 0) {
+        throw AppError.conflict('Cannot suspend a listing with active reservations');
+      }
+      const before = { status: supply.status };
+      supply.status = 'SUSPENDED';
+      await supply.save();
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'SUPPLY_SUSPENDED',
+          resourceType: 'Supply',
+          resourceId: supply._id.toString(),
+          before,
+          after: { status: 'SUSPENDED' },
+          reason: body.reason ?? null,
+        },
+        null,
+      );
+      await enqueueOutboxEvent(
+        runtime.db.outbox,
+        listingEvent(
+          'listing.supply.updated',
+          'Supply',
+          supply._id.toString(),
+          {
+            supplyId: supply._id.toString(),
+            representativeId: supply.representativeId.toString(),
+            stationId: supply.stationId.toString(),
+            status: 'SUSPENDED',
+            quantityGrams: supply.quantityGrams,
+            expiresAt: supply.expiresAt.toISOString(),
+          },
+          req.header('x-correlation-id') ?? 'supply-suspend',
+        ),
+      );
+      res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
+    }),
+  );
+
+  router.post(
+    `/api/v1${Routes.supplies.close(':id')}`,
+    auth,
+    repOnly,
+    validate({ params: idParams, body: withdrawSchema }),
+    asyncHandler(async (req, res) => {
+      const body = validatedBody(req, withdrawSchema);
+      const supply = await runtime.db.models.Supply.findById(req.params.id);
+      if (!supply) throw AppError.notFound('Supply listing not found');
+      assertOwner(supply, req.auth!.sub);
+      if (supply.status === 'CLOSED') {
+        return res.json(
+          await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
+        );
+      }
+      if (['WITHDRAWN', 'SOLD_OUT', 'EXPIRED'].includes(effectiveSupplyStatus(supply))) {
+        throw AppError.invalidTransition('Listing cannot be closed in its current state');
+      }
+      if (supply.reservedGrams > 0) {
+        throw AppError.conflict('Cannot close a listing with active reservations');
+      }
+      const before = { status: supply.status };
+      supply.status = 'CLOSED';
+      await supply.save();
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'SUPPLY_CLOSED',
+          resourceType: 'Supply',
+          resourceId: supply._id.toString(),
+          before,
+          after: { status: 'CLOSED' },
+          reason: body.reason ?? null,
+        },
+        null,
+      );
+      await enqueueOutboxEvent(
+        runtime.db.outbox,
+        listingEvent(
+          'listing.supply.updated',
+          'Supply',
+          supply._id.toString(),
+          {
+            supplyId: supply._id.toString(),
+            representativeId: supply.representativeId.toString(),
+            stationId: supply.stationId.toString(),
+            status: 'CLOSED',
+            quantityGrams: supply.quantityGrams,
+            expiresAt: supply.expiresAt.toISOString(),
+          },
+          req.header('x-correlation-id') ?? 'supply-close',
         ),
       );
       res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
