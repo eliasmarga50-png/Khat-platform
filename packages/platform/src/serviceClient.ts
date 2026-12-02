@@ -59,9 +59,9 @@ export class ServiceClient {
         const text = await response.text();
         const payload = text ? (JSON.parse(text) as unknown) : null;
         if (!response.ok) {
-          const apiError = payload as
-            | { error?: { code?: string; message?: string; correlationId?: string } }
-            | null;
+          const apiError = payload as {
+            error?: { code?: string; message?: string; correlationId?: string };
+          } | null;
           const error = new AppError(
             response.status >= 500 ? 503 : response.status,
             apiError?.error?.code ?? ErrorCode.DEPENDENCY_UNAVAILABLE,
@@ -75,7 +75,8 @@ export class ServiceClient {
         }
       } catch (error) {
         if (error instanceof AppError && !error.retryable) throw error;
-        if (error instanceof z.ZodError) throw AppError.dependency('Downstream contract validation failed', error);
+        if (error instanceof z.ZodError)
+          throw AppError.dependency('Downstream contract validation failed', error);
         lastError = error;
       }
       if (attempt < maxAttempts) {
