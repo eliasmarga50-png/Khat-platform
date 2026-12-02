@@ -23,7 +23,14 @@ export interface UserDocument {
 
 const userSchema = new mongoose.Schema<UserDocument>(
   {
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
+    email: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+      maxlength: 254,
+    },
     passwordHash: { type: String, required: true, select: false },
     fullName: { type: String, required: true, trim: true, maxlength: 120 },
     phone: { type: String, default: null, trim: true, maxlength: 20 },
@@ -107,6 +114,7 @@ const licenseSchema = new mongoose.Schema<ExporterLicenseDocument>(
   { collection: 'exporter_licenses', timestamps: true },
 );
 licenseSchema.index({ exporterId: 1, submittedAt: -1 });
+licenseSchema.index({ exporterId: 1, status: 1 });
 licenseSchema.index({ status: 1, submittedAt: 1 });
 licenseSchema.index({ licenseNumber: 1 }, { unique: true });
 
@@ -180,8 +188,7 @@ export interface IdentityModels {
 export function createIdentityModels(connection: Connection): IdentityModels {
   return {
     User:
-      (connection.models.User as UserModel) ??
-      connection.model<UserDocument>('User', userSchema),
+      (connection.models.User as UserModel) ?? connection.model<UserDocument>('User', userSchema),
     Station:
       (connection.models.Station as StationModel) ??
       connection.model<StationDocument>('Station', stationSchema),
