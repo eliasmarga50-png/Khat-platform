@@ -17,11 +17,14 @@ export const Routes = {
     forgotPassword: '/auth/forgot-password',
     resetPassword: '/auth/reset-password',
     sessions: '/auth/sessions',
+    revokeSession: (id: string) => `/auth/sessions/${id}`,
   },
   users: {
     me: '/users/me',
     changePassword: '/users/me/password',
     adminList: '/admin/users',
+    adminDetail: (id: string) => `/admin/users/${id}`,
+    adminAudit: (id: string) => `/admin/users/${id}/audit`,
     adminCreateRepresentative: '/admin/users/representatives',
     adminStatus: (id: string) => `/admin/users/${id}/status`,
     adminStations: (id: string) => `/admin/users/${id}/stations`,
@@ -35,6 +38,7 @@ export const Routes = {
     submit: '/exporter-licenses',
     mine: '/exporter-licenses/me',
     adminList: '/admin/exporter-licenses',
+    adminAudit: (id: string) => `/admin/exporter-licenses/${id}/audit`,
     adminReview: (id: string) => `/admin/exporter-licenses/${id}/review`,
   },
   supplies: {
