@@ -9,6 +9,7 @@ import {
   createOfferSchema,
   offerQuerySchema,
   objectIdSchema,
+  paginationQuerySchema,
   updateOfferSchema,
 } from '@khat/contracts';
 import {
@@ -35,7 +36,7 @@ import {
 } from './http.js';
 import type { OfferDocument, OfferAllocationDocument } from './models.js';
 import { processPhoto } from './photo.js';
-import { effectiveOfferStatus, offerView } from './views.js';
+import { allocationView, effectiveOfferStatus, offerView } from './views.js';
 
 const idParams = z.object({ id: objectIdSchema });
 const withdrawSchema = z.object({ reason: z.string().trim().max(500).optional() });
@@ -152,11 +153,15 @@ export async function releaseOfferAllocation(
   if (allocation) await releaseGrams(runtime, allocation._id, free, session);
 }
 
-function listFilter(runtime: ListingsRuntime, req: Request) {
+function listFilter(_runtime: ListingsRuntime, req: Request) {
   const query = req.validated.query as z.infer<typeof offerQuerySchema>;
   const now = new Date();
   const filter: Record<string, unknown> = {};
+  const exprClauses: Record<string, unknown>[] = [];
   const role = req.auth!.role;
+  const isCurrentView =
+    role === 'BUYER' || (role === 'EXPORTER' && query.view === 'current') || (role === 'ADMIN' && query.view === 'current');
+
   if (role === 'BUYER') {
     if (query.view === 'mine' || query.view === 'all') throw AppError.forbidden();
     filter.status = { $in: ['ACTIVE', 'PARTIALLY_RESERVED'] };
@@ -176,12 +181,31 @@ function listFilter(runtime: ListingsRuntime, req: Request) {
   } else {
     throw AppError.forbidden();
   }
+  if (isCurrentView) {
+    exprClauses.push({
+      $gt: [{ $subtract: ['$quantityGrams', { $add: ['$reservedGrams', '$soldGrams'] }] }, 0],
+    });
+  }
   if (query.currency) filter.currency = query.currency;
-  if (query.minQuantityGrams) filter.quantityGrams = { $gte: query.minQuantityGrams };
-  if (query.status && (role === 'ADMIN' || role === 'EXPORTER')) filter.status = query.status;
+  if (query.minQuantityGrams) {
+    exprClauses.push({
+      $gte: [
+        { $subtract: ['$quantityGrams', { $add: ['$reservedGrams', '$soldGrams'] }] },
+        query.minQuantityGrams,
+      ],
+    });
+  }
+  if (query.status && (role === 'ADMIN' || role === 'EXPORTER') && !isCurrentView) {
+    filter.status = query.status;
+  }
   if (query.q) {
     const regex = new RegExp(escapeRegex(query.q), 'i');
     filter.$or = [{ title: regex }, { description: regex }];
+  }
+  if (exprClauses.length === 1) {
+    filter.$expr = exprClauses[0];
+  } else if (exprClauses.length > 1) {
+    filter.$expr = { $and: exprClauses };
   }
   const sort: Record<string, 1 | -1> = { [query.sort]: query.order === 'asc' ? 1 : -1 };
   return { query, filter, sort };
@@ -216,6 +240,31 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
         ),
       );
       res.json({ items, ...pageMeta(query, total) });
+    }),
+  );
+
+  router.get(
+    `/api/v1${Routes.offers.inventory}`,
+    auth,
+    exporterOnly,
+    validate({ query: paginationQuerySchema }),
+    asyncHandler(async (req, res) => {
+      const query = req.validated.query as z.infer<typeof paginationQuerySchema>;
+      const filter = { exporterId: new mongoose.Types.ObjectId(req.auth!.sub) };
+      const [allocations, total] = await Promise.all([
+        runtime.db.models.OfferAllocation.find(filter)
+          .sort({ createdAt: -1 })
+          .skip(skipFor(query))
+          .limit(query.limit)
+          .lean(),
+        runtime.db.models.OfferAllocation.countDocuments(filter),
+      ]);
+      res.json({
+        items: allocations.map((allocation) =>
+          allocationView(allocation as unknown as OfferAllocationDocument),
+        ),
+        ...pageMeta(query, total),
+      });
     }),
   );
 
@@ -330,8 +379,14 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
       if (role === 'EXPORTER' && offer.exporterId.toString() !== req.auth!.sub) {
         throw AppError.forbidden();
       }
-      if (role === 'BUYER' && effectiveOfferStatus(offer) === 'EXPIRED') {
-        throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'This offer has expired');
+      if (role === 'BUYER') {
+        const eff = effectiveOfferStatus(offer);
+        if (eff === 'EXPIRED') {
+          throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'This offer has expired');
+        }
+        if (!['ACTIVE', 'PARTIALLY_RESERVED'].includes(eff)) {
+          throw AppError.forbidden('Offer is not currently available');
+        }
       }
       if (!['EXPORTER', 'BUYER', 'ADMIN'].includes(role)) throw AppError.forbidden();
       res.json(await offerView(offer, runtime.storage));
@@ -425,8 +480,9 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
       if (offer.status === 'ACTIVE' || offer.status === 'PARTIALLY_RESERVED') {
         return res.json(await offerView(offer, runtime.storage));
       }
-      if (offer.status !== 'DRAFT')
-        throw AppError.invalidTransition('Only drafts can be published');
+      if (!['DRAFT', 'SUSPENDED'].includes(offer.status)) {
+        throw AppError.invalidTransition('Only draft or suspended offers can be published');
+      }
       if (offer.availableUntil.getTime() <= Date.now()) {
         throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Offer has expired');
       }
@@ -474,6 +530,83 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
   );
 
   router.post(
+    `/api/v1${Routes.offers.suspend(':id')}`,
+    auth,
+    validate({ params: idParams, body: withdrawSchema }),
+    asyncHandler(async (req, res) => {
+      const body = validatedBody(req, withdrawSchema);
+      if (!['EXPORTER', 'ADMIN'].includes(req.auth!.role)) throw AppError.forbidden();
+      const offer = await runtime.db.models.Offer.findById(req.params.id);
+      if (!offer) throw AppError.notFound('Offer not found');
+      if (req.auth!.role === 'EXPORTER' && offer.exporterId.toString() !== req.auth!.sub) {
+        throw AppError.forbidden();
+      }
+      if (offer.status === 'SUSPENDED') return res.json(await offerView(offer, runtime.storage));
+      if (['WITHDRAWN', 'SOLD_OUT', 'CLOSED', 'EXPIRED'].includes(effectiveOfferStatus(offer))) {
+        throw AppError.invalidTransition('Offer cannot be suspended in its current state');
+      }
+      if (offer.reservedGrams > 0) {
+        throw AppError.conflict('Cannot suspend an offer with active reservations');
+      }
+      const before = { status: offer.status };
+      offer.status = 'SUSPENDED';
+      await offer.save();
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'OFFER_SUSPENDED',
+          resourceType: 'Offer',
+          resourceId: offer._id.toString(),
+          before,
+          after: { status: 'SUSPENDED' },
+          reason: body.reason ?? null,
+        },
+        null,
+      );
+      res.json(await offerView(offer, runtime.storage));
+    }),
+  );
+
+  router.post(
+    `/api/v1${Routes.offers.close(':id')}`,
+    auth,
+    exporterOnly,
+    validate({ params: idParams, body: withdrawSchema }),
+    asyncHandler(async (req, res) => {
+      const body = validatedBody(req, withdrawSchema);
+      const offer = await runtime.db.models.Offer.findById(req.params.id);
+      if (!offer) throw AppError.notFound('Offer not found');
+      if (offer.exporterId.toString() !== req.auth!.sub) throw AppError.forbidden();
+      if (offer.status === 'CLOSED') return res.json(await offerView(offer, runtime.storage));
+      if (['WITHDRAWN', 'SOLD_OUT', 'EXPIRED'].includes(effectiveOfferStatus(offer))) {
+        throw AppError.invalidTransition('Offer cannot be closed in its current state');
+      }
+      if (offer.reservedGrams > 0) {
+        throw AppError.conflict('Cannot close an offer with active reservations');
+      }
+      const before = { status: offer.status };
+      offer.status = 'CLOSED';
+      await offer.save();
+      await releaseOfferAllocation(runtime, offer);
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'OFFER_CLOSED',
+          resourceType: 'Offer',
+          resourceId: offer._id.toString(),
+          before,
+          after: { status: 'CLOSED' },
+          reason: body.reason ?? null,
+        },
+        null,
+      );
+      res.json(await offerView(offer, runtime.storage));
+    }),
+  );
+
+  router.post(
     `/api/v1${Routes.offers.withdraw(':id')}`,
     auth,
     exporterOnly,
@@ -484,8 +617,14 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
       if (!offer) throw AppError.notFound('Offer not found');
       if (offer.exporterId.toString() !== req.auth!.sub) throw AppError.forbidden();
       if (offer.status === 'WITHDRAWN') return res.json(await offerView(offer, runtime.storage));
+      if (['CLOSED', 'EXPIRED', 'SOLD_OUT'].includes(effectiveOfferStatus(offer))) {
+        throw AppError.invalidTransition('Offer cannot be withdrawn in its current state');
+      }
       if (offer.reservedGrams > 0) {
         throw AppError.conflict('Cannot withdraw an offer with active reservations');
+      }
+      if (offer.soldGrams > 0) {
+        throw AppError.invalidTransition('Sold offer cannot be withdrawn; close it instead');
       }
       offer.status = 'WITHDRAWN';
       await offer.save();
@@ -560,6 +699,26 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
         sizeBytes: photo.sizeBytes,
         uploadedAt: photo.uploadedAt.toISOString(),
       });
+    }),
+  );
+
+  router.delete(
+    `/api/v1${Routes.offers.photos(':id')}/:photoId`,
+    auth,
+    exporterOnly,
+    validate({ params: z.object({ id: objectIdSchema, photoId: objectIdSchema }) }),
+    asyncHandler(async (req, res) => {
+      const offer = await runtime.db.models.Offer.findById(req.params.id);
+      if (!offer) throw AppError.notFound('Offer not found');
+      if (offer.exporterId.toString() !== req.auth!.sub) throw AppError.forbidden();
+      const photo = offer.photos.find((entry) => entry._id.toString() === req.params.photoId);
+      if (!photo) throw AppError.notFound('Photo not found');
+      offer.photos = offer.photos.filter((entry) => entry._id.toString() !== req.params.photoId);
+      await offer.save();
+      await runtime.storage.delete(photo.key).catch((error: unknown) => {
+        runtime.logger.warn({ err: error, key: photo.key }, 'failed to delete stored photo');
+      });
+      res.status(204).send();
     }),
   );
 
