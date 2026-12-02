@@ -39,7 +39,8 @@ export type OutboxModel = Model<OutboxDocument>;
 
 export function createOutboxModel(connection: Connection): OutboxModel {
   return (
-    (connection.models.Outbox as OutboxModel) ?? connection.model<OutboxDocument>('Outbox', outboxSchema)
+    (connection.models.Outbox as OutboxModel) ??
+    connection.model<OutboxDocument>('Outbox', outboxSchema)
   );
 }
 
@@ -127,7 +128,10 @@ export class OutboxRelay {
               message,
             );
           } catch (deadLetterError) {
-            this.options.logger.error({ err: deadLetterError }, 'failed to write outbox dead letter');
+            this.options.logger.error(
+              { err: deadLetterError },
+              'failed to write outbox dead letter',
+            );
           }
         }
         const backoffMs = Math.min(60_000, 500 * 2 ** Math.min(record.attempts, 7));
