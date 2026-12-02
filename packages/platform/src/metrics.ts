@@ -54,7 +54,15 @@ export function createMetrics(serviceName: string): ServiceMetrics {
     registers: [registry],
   });
 
-  return { registry, httpRequests, httpDuration, eventsPublished, eventsConsumed, jobsProcessed, paymentWebhooks };
+  return {
+    registry,
+    httpRequests,
+    httpDuration,
+    eventsPublished,
+    eventsConsumed,
+    jobsProcessed,
+    paymentWebhooks,
+  };
 }
 
 export function metricsMiddleware(metrics: ServiceMetrics) {

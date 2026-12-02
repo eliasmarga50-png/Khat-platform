@@ -89,16 +89,19 @@ export function idempotency(options: IdempotencyOptions) {
       const existing = await options.model.findOne({ scope, key, actorId }).lean();
       if (!existing) return next(AppError.conflict('Request is already being processed'));
       if (existing.requestHash !== requestHash) {
-        return next(
-          AppError.conflict('Idempotency key was already used for a different request'),
-        );
+        return next(AppError.conflict('Idempotency key was already used for a different request'));
       }
       if (existing.status === 'PROCESSING') {
         res.setHeader('retry-after', '2');
         return next(
-          new AppError(409, ErrorCode.IDEMPOTENCY_IN_PROGRESS, 'Request is already being processed', {
-            retryable: true,
-          }),
+          new AppError(
+            409,
+            ErrorCode.IDEMPOTENCY_IN_PROGRESS,
+            'Request is already being processed',
+            {
+              retryable: true,
+            },
+          ),
         );
       }
       res.setHeader('idempotent-replayed', 'true');
