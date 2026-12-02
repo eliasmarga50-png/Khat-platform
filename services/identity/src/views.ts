@@ -12,7 +12,10 @@ export function effectiveVerificationStatus(
 ): ExporterVerificationStatus {
   if (user.role !== 'EXPORTER') return user.exporterVerificationStatus;
   if (user.exporterVerificationStatus === 'APPROVED') {
-    if (!user.exporterLicenseExpiresAt || user.exporterLicenseExpiresAt.getTime() <= now.getTime()) {
+    if (
+      !user.exporterLicenseExpiresAt ||
+      user.exporterLicenseExpiresAt.getTime() <= now.getTime()
+    ) {
       return 'EXPIRED';
     }
   }
@@ -52,7 +55,8 @@ export function licenseView(
   license: ExporterLicenseDocument,
   now = new Date(),
 ): ExporterLicenseView {
-  const approvedAndExpired = license.status === 'APPROVED' && license.expiresAt.getTime() <= now.getTime();
+  const approvedAndExpired =
+    license.status === 'APPROVED' && license.expiresAt.getTime() <= now.getTime();
   return {
     id: license._id.toString(),
     exporterId: license.exporterId.toString(),

@@ -1,4 +1,9 @@
-import { EventType, type DomainEvent, type EventType as EventTypeName, type EventPayloads } from '@khat/contracts';
+import {
+  EventType,
+  type DomainEvent,
+  type EventType as EventTypeName,
+  type EventPayloads,
+} from '@khat/contracts';
 import { createDomainEvent } from '@khat/platform';
 
 export function identityEvent<K extends EventTypeName>(
