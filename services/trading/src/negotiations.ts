@@ -32,14 +32,12 @@ import {
   calculateAmountMinor,
   orderReference,
   paymentPolicyFor,
-  stageFor,
 } from './domain.js';
 import { tradingEvent } from './events.js';
 import {
   assertVerifiedExporter,
   audit,
   authMiddleware,
-  identityContext,
   offerContext,
   releaseReservation,
   reserve,
@@ -53,9 +51,7 @@ const idParams = z.object({ id: objectIdSchema });
 const withdrawSchema = z.object({ reason: z.string().trim().min(3).max(1000) });
 
 function participantId(negotiation: NegotiationDocument, userId: string): boolean {
-  return (
-    negotiation.sellerId.toString() === userId || negotiation.buyerId.toString() === userId
-  );
+  return negotiation.sellerId.toString() === userId || negotiation.buyerId.toString() === userId;
 }
 
 function assertOpen(negotiation: NegotiationDocument): void {
@@ -178,7 +174,9 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
       }
       const resolution = await validateTermsForResource(runtime, {
         stage: body.stage,
-        ...(body.stage === 'FARMER_TO_EXPORTER' ? { listingId: body.resourceId } : { offerId: body.resourceId }),
+        ...(body.stage === 'FARMER_TO_EXPORTER'
+          ? { listingId: body.resourceId }
+          : { offerId: body.resourceId }),
         terms: body.terms,
         actorId,
       });
@@ -226,7 +224,12 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
           action: 'NEGOTIATION_CREATED',
           resourceType: 'Negotiation',
           resourceId: created._id.toString(),
-          after: { stage: body.stage, terms: body.terms, sellerId: resolution.sellerId, buyerId: resolution.buyerId },
+          after: {
+            stage: body.stage,
+            terms: body.terms,
+            sellerId: resolution.sellerId,
+            buyerId: resolution.buyerId,
+          },
         },
         null,
       );
@@ -385,7 +388,10 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
         negotiation.currentTerms.pricePerKgMinor,
         negotiation.currentTerms.quantityGrams,
       );
-      const paymentPolicy = paymentPolicyFor(runtime.env, negotiation.stage === 'FARMER_TO_EXPORTER' ? 'PURCHASE' : 'SALE');
+      const paymentPolicy = paymentPolicyFor(
+        runtime.env,
+        negotiation.stage === 'FARMER_TO_EXPORTER' ? 'PURCHASE' : 'SALE',
+      );
       const orderId = new mongoose.Types.ObjectId();
       let reservation;
       try {
@@ -400,7 +406,10 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
         });
       } catch (error) {
         if (error instanceof AppError && error.status < 500) {
-          throw AppError.conflict(`Cannot accept: ${error.message}`, ErrorCode.INSUFFICIENT_QUANTITY);
+          throw AppError.conflict(
+            `Cannot accept: ${error.message}`,
+            ErrorCode.INSUFFICIENT_QUANTITY,
+          );
         }
         throw error;
       }
@@ -474,119 +483,129 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
       let order: OrderDocument | null = null;
       let updatedNegotiation: NegotiationDocument | null = null;
       try {
-        await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-          const accepted = await runtime.db.models.Negotiation.findOneAndUpdate(
-            {
-              _id: negotiation._id,
-              status: 'OPEN',
-              termsVersion: body.termsVersion,
-              currentTurnUserId: new mongoose.Types.ObjectId(req.auth!.sub),
-            },
-            {
-              $set: {
-                status: 'ACCEPTED',
-                currentTurnUserId: null,
-                orderId,
-                lastHash: orderHistoryEntry.hash,
-              },
-              $push: { history: { $each: [acceptedHistory, orderHistoryEntry] } },
-            },
-            { new: true, ...(session ? { session } : {}) },
-          );
-          if (!accepted) throw AppError.conflict('Negotiation changed; reload and retry');
-          updatedNegotiation = accepted;
-          const [createdOrder] = await runtime.db.models.Order.create(
-            [
+        await withTransaction(
+          runtime.db.connection,
+          runtime.db.transactionsEnabled,
+          async (session) => {
+            const accepted = await runtime.db.models.Negotiation.findOneAndUpdate(
               {
-                _id: orderId,
-                reference: orderReference(negotiation.stage === 'FARMER_TO_EXPORTER' ? 'PURCHASE' : 'SALE'),
-                type: negotiation.stage === 'FARMER_TO_EXPORTER' ? 'PURCHASE' : 'SALE',
-                negotiationId: negotiation._id,
-                sellerId: resolution.sellerId,
-                buyerId: resolution.buyerId,
-                listingId: negotiation.listingId,
-                offerId: negotiation.offerId,
-                terms: negotiation.currentTerms,
-                amountMinor,
-                currency: negotiation.currentTerms.currency,
-                status,
-                paymentStatus,
-                paymentRequired: paymentPolicy.required,
-                reservationId: reservation.reservationId,
-                acceptances,
-                statusHistory: [createdEntry],
-                lastHash: createdEntry.hash,
+                _id: negotiation._id,
+                status: 'OPEN',
+                termsVersion: body.termsVersion,
+                currentTurnUserId: new mongoose.Types.ObjectId(req.auth!.sub),
               },
-            ],
-            session ? { session } : {},
-          );
-          order = createdOrder as OrderDocument;
-          if (!order) throw AppError.internal('Order creation failed');
-          await audit(
-            runtime,
-            {
-              actorId: req.auth!.sub,
-              action: 'ORDER_CREATED',
-              resourceType: 'Order',
-              resourceId: order._id.toString(),
-              after: {
-                type: order.type,
-                sellerId: resolution.sellerId,
-                buyerId: resolution.buyerId,
-                amountMinor,
-                currency: order.currency,
-              },
-            },
-            session,
-          );
-          await enqueueOutboxEvent(
-            runtime.db.outbox,
-            tradingEvent(
-              'trading.negotiation.terms_accepted',
-              'Negotiation',
-              negotiation._id.toString(),
               {
-                negotiationId: negotiation._id.toString(),
-                stage: negotiation.stage,
-                sellerId: resolution.sellerId,
-                buyerId: resolution.buyerId,
-                acceptedBy: req.auth!.sub,
-                termsVersion: negotiation.termsVersion,
-                orderId: orderId.toString(),
+                $set: {
+                  status: 'ACCEPTED',
+                  currentTurnUserId: null,
+                  orderId,
+                  lastHash: orderHistoryEntry.hash,
+                },
+                $push: { history: { $each: [acceptedHistory, orderHistoryEntry] } },
               },
-              req.header('x-correlation-id') ?? 'terms-accepted',
-            ),
-            session,
-          );
-          await enqueueOutboxEvent(
-            runtime.db.outbox,
-            tradingEvent(
-              'trading.order.created',
-              'Order',
-              order._id.toString(),
+              { new: true, ...(session ? { session } : {}) },
+            );
+            if (!accepted) throw AppError.conflict('Negotiation changed; reload and retry');
+            updatedNegotiation = accepted;
+            const [createdOrder] = await runtime.db.models.Order.create(
+              [
+                {
+                  _id: orderId,
+                  reference: orderReference(
+                    negotiation.stage === 'FARMER_TO_EXPORTER' ? 'PURCHASE' : 'SALE',
+                  ),
+                  type: negotiation.stage === 'FARMER_TO_EXPORTER' ? 'PURCHASE' : 'SALE',
+                  negotiationId: negotiation._id,
+                  sellerId: resolution.sellerId,
+                  buyerId: resolution.buyerId,
+                  listingId: negotiation.listingId,
+                  offerId: negotiation.offerId,
+                  terms: negotiation.currentTerms,
+                  amountMinor,
+                  currency: negotiation.currentTerms.currency,
+                  status,
+                  paymentStatus,
+                  paymentRequired: paymentPolicy.required,
+                  reservationId: reservation.reservationId,
+                  acceptances,
+                  statusHistory: [createdEntry],
+                  lastHash: createdEntry.hash,
+                },
+              ],
+              session ? { session } : {},
+            );
+            order = createdOrder as OrderDocument;
+            if (!order) throw AppError.internal('Order creation failed');
+            await audit(
+              runtime,
               {
-                orderId: order._id.toString(),
-                reference: order.reference,
-                type: order.type,
-                sellerId: resolution.sellerId,
-                buyerId: resolution.buyerId,
-                amountMinor,
-                currency: order.currency,
-                status,
-                paymentRequired: paymentPolicy.required,
-                paymentPolicy,
+                actorId: req.auth!.sub,
+                action: 'ORDER_CREATED',
+                resourceType: 'Order',
+                resourceId: order._id.toString(),
+                after: {
+                  type: order.type,
+                  sellerId: resolution.sellerId,
+                  buyerId: resolution.buyerId,
+                  amountMinor,
+                  currency: order.currency,
+                },
               },
-              req.header('x-correlation-id') ?? 'order-created',
-            ),
-            session,
-          );
-        });
+              session,
+            );
+            await enqueueOutboxEvent(
+              runtime.db.outbox,
+              tradingEvent(
+                'trading.negotiation.terms_accepted',
+                'Negotiation',
+                negotiation._id.toString(),
+                {
+                  negotiationId: negotiation._id.toString(),
+                  stage: negotiation.stage,
+                  sellerId: resolution.sellerId,
+                  buyerId: resolution.buyerId,
+                  acceptedBy: req.auth!.sub,
+                  termsVersion: negotiation.termsVersion,
+                  orderId: orderId.toString(),
+                },
+                req.header('x-correlation-id') ?? 'terms-accepted',
+              ),
+              session,
+            );
+            await enqueueOutboxEvent(
+              runtime.db.outbox,
+              tradingEvent(
+                'trading.order.created',
+                'Order',
+                order._id.toString(),
+                {
+                  orderId: order._id.toString(),
+                  reference: order.reference,
+                  type: order.type,
+                  sellerId: resolution.sellerId,
+                  buyerId: resolution.buyerId,
+                  amountMinor,
+                  currency: order.currency,
+                  status,
+                  paymentRequired: paymentPolicy.required,
+                  paymentPolicy,
+                },
+                req.header('x-correlation-id') ?? 'order-created',
+              ),
+              session,
+            );
+          },
+        );
       } catch (error) {
         try {
           await releaseReservation(runtime, reservation.reservationId, 'order creation failed');
         } catch (releaseError) {
           runtime.logger.fatal(
-            { err: releaseError, reservationId: reservation.reservationId, orderId: orderId.toString() },
+            {
+              err: releaseError,
+              reservationId: reservation.reservationId,
+              orderId: orderId.toString(),
+            },
             'failed to release reservation after order creation failure',
           );
         }

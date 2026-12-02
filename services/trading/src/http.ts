@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Logger } from 'pino';
+import type { ClientSession } from 'mongoose';
 import {
   InternalUserContextSchema,
   PaymentIntentViewSchema,
@@ -72,7 +73,7 @@ export async function audit(
     after?: unknown;
     reason?: string | null;
   },
-  session: import('mongoose').ClientSession | null,
+  session: ClientSession | null,
 ): Promise<void> {
   await appendAudit(
     runtime.db.audit,
