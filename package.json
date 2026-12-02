@@ -14,11 +14,10 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run build -w @khat/identity && npm run build -w @khat/listings && npm run build -w @khat/trading && npm run build -w @khat/payments && npm run build -w @khat/notifications && npm run build -w @khat/gateway && npm run build -w @khat/worker && npm run build -w @khat/web",
-    "dev": "node scripts/dev.mjs",
-    "dev:web": "npm run dev -w @khat/web",
-    "start": "node scripts/start.mjs",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run build -w @khat/identity && npm run build -w @khat/listings && npm run build -w @khat/trading && npm run build -w @khat/gateway",
+    "dev": "npm run dev -w @khat/gateway",
+    "start": "npm run start -w @khat/gateway",
+    "typecheck": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run typecheck -w @khat/identity && npm run typecheck -w @khat/listings && npm run typecheck -w @khat/trading && npm run typecheck -w @khat/gateway",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit packages services --exclude '**/*.integration.test.ts'",
     "test:integration": "vitest run tests/integration",
@@ -29,9 +28,15 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build",
-    "keys:dev": "node scripts/generate-dev-keys.mjs",
-    "seed:dev": "tsx scripts/seed-dev.ts",
-    "audit": "npm audit --audit-level=high --omit=dev"
+    "audit": "npm audit --audit-level=high --omit=dev",
+    "dev:identity": "npm run dev -w @khat/identity",
+    "start:identity": "npm run start -w @khat/identity",
+    "dev:listings": "npm run dev -w @khat/listings",
+    "start:listings": "npm run start -w @khat/listings",
+    "dev:trading": "npm run dev -w @khat/trading",
+    "start:trading": "npm run start -w @khat/trading",
+    "dev:gateway": "npm run dev -w @khat/gateway",
+    "start:gateway": "npm run start -w @khat/gateway"
   },
   "devDependencies": {
     "@eslint/js": "^9.34.0",
