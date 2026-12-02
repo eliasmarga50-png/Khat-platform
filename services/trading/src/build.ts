@@ -1,4 +1,3 @@
-
 import type { Express } from 'express';
 import type { Logger } from 'pino';
 import {
@@ -102,9 +101,7 @@ export async function buildTradingService(
 
   if (env.ENABLE_OUTBOX_RELAY) {
     if (!env.REDIS_URL) {
-      logger.warn(
-        'outbox relay is enabled but REDIS_URL is unset; events will remain queued',
-      );
+      logger.warn('outbox relay is enabled but REDIS_URL is unset; events will remain queued');
     } else {
       bus = new RedisEventBus({
         redisUrl: env.REDIS_URL,

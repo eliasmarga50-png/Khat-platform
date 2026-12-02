@@ -231,7 +231,8 @@ export function createTradingModels(connection: Connection): TradingModels {
       (connection.models.Negotiation as NegotiationModel) ??
       connection.model<NegotiationDocument>('Negotiation', negotiationSchema),
     Order:
-      (connection.models.Order as OrderModel) ?? connection.model<OrderDocument>('Order', orderSchema),
+      (connection.models.Order as OrderModel) ??
+      connection.model<OrderDocument>('Order', orderSchema),
     ProcessedEvent:
       (connection.models.ProcessedEvent as ProcessedEventModel) ??
       connection.model<ProcessedEventDocument>('ProcessedEvent', processedEventSchema),
