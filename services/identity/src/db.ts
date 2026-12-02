@@ -1,4 +1,9 @@
-import { connectMongo, createAuditModel, createOutboxModel, type MongoHandle } from '@khat/platform';
+import {
+  connectMongo,
+  createAuditModel,
+  createOutboxModel,
+  type MongoHandle,
+} from '@khat/platform';
 import { createIdentityModels, type IdentityModels } from './models.js';
 
 export interface IdentityDb extends MongoHandle {

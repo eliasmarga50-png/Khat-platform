@@ -28,14 +28,19 @@ export async function buildIdentityService(
   overrides: { env?: BaseEnv & IdentityEnv; logger?: Logger; db?: IdentityDb } = {},
 ): Promise<IdentityService> {
   const loaded = overrides.env
-    ? { env: overrides.env, corsOrigins: overrides.env.CORS_ORIGINS.split(',').map((v) => v.trim()) }
+    ? {
+        env: overrides.env,
+        corsOrigins: overrides.env.CORS_ORIGINS.split(',').map((v) => v.trim()),
+      }
     : loadConfig('identity', identityEnvSchema);
   const env = loaded.env as BaseEnv & IdentityEnv;
-  const logger = overrides.logger ?? createLogger({
-    serviceName: 'identity',
-    level: env.LOG_LEVEL,
-    nodeEnv: env.NODE_ENV,
-  });
+  const logger =
+    overrides.logger ??
+    createLogger({
+      serviceName: 'identity',
+      level: env.LOG_LEVEL,
+      nodeEnv: env.NODE_ENV,
+    });
   const db =
     overrides.db ??
     (await connectIdentityDb({
