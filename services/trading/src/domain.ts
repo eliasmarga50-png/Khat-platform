@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { Types } from 'mongoose';
 import type {
   OrderStatus,
   PaymentPolicyView,
@@ -66,6 +67,7 @@ export function appendNegotiationHistory(
   };
   return {
     ...body,
+    actorId: input.actorId ? new Types.ObjectId(input.actorId) : null,
     previousHash,
     hash: sha256(`${previousHash}\n${canonicalJson(body)}`),
   };
@@ -93,6 +95,7 @@ export function appendOrderHistory(
   };
   return {
     ...body,
+    actorId: input.actorId ? new Types.ObjectId(input.actorId) : null,
     previousHash,
     hash: sha256(`${previousHash}\n${canonicalJson(body)}`),
   };
@@ -134,9 +137,7 @@ export function allowedNegotiationActions(
   if (
     negotiation.status !== 'OPEN' ||
     negotiation.expiresAt.getTime() <= Date.now() ||
-    !(
-      negotiation.sellerId.toString() === userId || negotiation.buyerId.toString() === userId
-    )
+    !(negotiation.sellerId.toString() === userId || negotiation.buyerId.toString() === userId)
   ) {
     return [];
   }
