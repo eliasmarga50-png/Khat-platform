@@ -27,7 +27,11 @@ export async function processPhoto(
   }
   const detected = await fileTypeFromBuffer(input.buffer);
   if (!detected || !runtime.env.UPLOAD_ALLOWED_CONTENT_TYPES.includes(detected.mime)) {
-    throw new AppError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Only JPEG, PNG, or WebP images are accepted');
+    throw new AppError(
+      415,
+      'UNSUPPORTED_MEDIA_TYPE',
+      'Only JPEG, PNG, or WebP images are accepted',
+    );
   }
   let output: Buffer;
   try {

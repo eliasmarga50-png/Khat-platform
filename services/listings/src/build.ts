@@ -30,7 +30,10 @@ export async function buildListingsService(
   overrides: { env?: BaseEnv & ListingsEnv; logger?: Logger } = {},
 ): Promise<ListingsService> {
   const loaded = overrides.env
-    ? { env: overrides.env, corsOrigins: overrides.env.CORS_ORIGINS.split(',').map((v) => v.trim()) }
+    ? {
+        env: overrides.env,
+        corsOrigins: overrides.env.CORS_ORIGINS.split(',').map((v) => v.trim()),
+      }
     : loadConfig('listings', listingsEnvSchema);
   const env = loaded.env as BaseEnv & ListingsEnv;
   const logger =

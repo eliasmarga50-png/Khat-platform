@@ -1,9 +1,5 @@
 import { Router } from 'express';
-import {
-  asyncHandler,
-  enqueueOutboxEvent,
-  requireInternal,
-} from '@khat/platform';
+import { asyncHandler, enqueueOutboxEvent, requireInternal } from '@khat/platform';
 import { listingEvent } from './events.js';
 import { audit, type ListingsRuntime } from './http.js';
 import type { OfferDocument, SupplyDocument } from './models.js';
@@ -113,10 +109,7 @@ export function createJobsRouter(runtime: ListingsRuntime): Router {
           $lte: new Date(now.getTime() + maxThreshold * 3600 * 1000),
         },
         $expr: {
-          $gt: [
-            { $subtract: ['$quantityGrams', { $add: ['$reservedGrams', '$soldGrams'] }] },
-            0,
-          ],
+          $gt: [{ $subtract: ['$quantityGrams', { $add: ['$reservedGrams', '$soldGrams'] }] }, 0],
         },
       })
         .sort({ expiresAt: 1 })
