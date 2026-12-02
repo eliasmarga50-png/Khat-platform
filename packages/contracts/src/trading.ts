@@ -134,8 +134,7 @@ export const OrderPaymentStatus = {
   FAILED: 'FAILED',
   REFUNDED: 'REFUNDED',
 } as const;
-export type OrderPaymentStatus =
-  (typeof OrderPaymentStatus)[keyof typeof OrderPaymentStatus];
+export type OrderPaymentStatus = (typeof OrderPaymentStatus)[keyof typeof OrderPaymentStatus];
 export const orderPaymentStatusSchema = z.enum([
   'NOT_REQUIRED',
   'PENDING',

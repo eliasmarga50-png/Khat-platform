@@ -143,7 +143,10 @@ export const createOfferSchema = z
     collectionTerms: z.string().trim().max(1000).optional(),
     deliveryTerms: z.string().trim().max(1000).optional(),
   })
-  .refine((v) => new Date(v.availableUntil).getTime() > Date.now(), 'Availability must be in the future');
+  .refine(
+    (v) => new Date(v.availableUntil).getTime() > Date.now(),
+    'Availability must be in the future',
+  );
 export type CreateOfferInput = z.infer<typeof createOfferSchema>;
 
 export const updateOfferSchema = z

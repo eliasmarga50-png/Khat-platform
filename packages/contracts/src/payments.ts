@@ -25,8 +25,7 @@ export const PaymentIntentStatus = {
   REFUNDED: 'REFUNDED',
   PARTIALLY_REFUNDED: 'PARTIALLY_REFUNDED',
 } as const;
-export type PaymentIntentStatus =
-  (typeof PaymentIntentStatus)[keyof typeof PaymentIntentStatus];
+export type PaymentIntentStatus = (typeof PaymentIntentStatus)[keyof typeof PaymentIntentStatus];
 export const paymentIntentStatusSchema = z.enum([
   'CREATED',
   'PENDING',
