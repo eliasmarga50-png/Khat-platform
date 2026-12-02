@@ -50,14 +50,21 @@ export const updateProfileSchema = z
     fullName: personNameSchema.optional(),
     phone: phoneSchema.nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'At least one field is required');
+  .refine(
+    (v) => v.fullName !== undefined || v.phone !== undefined,
+    'At least one field is required',
+  );
 
 export const createRepresentativeSchema = z.object({
   email: emailSchema,
   password: passwordSchema,
   fullName: personNameSchema,
   phone: phoneSchema.optional(),
-  stationIds: z.array(objectIdSchema).min(1).max(20),
+  stationIds: z
+    .array(objectIdSchema)
+    .min(1)
+    .max(20)
+    .transform((ids) => [...new Set(ids)]),
 });
 
 export const userStatusUpdateSchema = z.object({
@@ -75,7 +82,10 @@ export const stationInputSchema = z.object({
 export const stationUpdateSchema = stationInputSchema.partial();
 
 export const stationAssignmentSchema = z.object({
-  stationIds: z.array(objectIdSchema).max(20),
+  stationIds: z
+    .array(objectIdSchema)
+    .max(20)
+    .transform((ids) => [...new Set(ids)]),
 });
 
 export const licenseSubmitSchema = z.object({
@@ -189,3 +199,20 @@ export const InternalUserContextSchema = z.object({
   activeLicenseExpiresAt: isoDateSchema.nullable(),
 });
 export type InternalUserContext = z.infer<typeof InternalUserContextSchema>;
+
+export const AuditEntryViewSchema = z.object({
+  id: objectIdSchema,
+  sequence: z.number().int().positive(),
+  actorId: objectIdSchema.nullable(),
+  actorType: z.enum(['USER', 'SYSTEM', 'SERVICE']),
+  action: z.string(),
+  resourceType: z.string(),
+  resourceId: z.string(),
+  before: z.unknown().nullable(),
+  after: z.unknown().nullable(),
+  reason: z.string().nullable(),
+  previousHash: z.string(),
+  hash: z.string(),
+  occurredAt: isoDateSchema,
+});
+export type AuditEntryView = z.infer<typeof AuditEntryViewSchema>;
