@@ -1,12 +1,17 @@
-import type { OfferView, SupplyView, ListingPhoto } from '@khat/contracts';
+import type { ListingPhoto, OfferAllocationView, OfferView, SupplyView } from '@khat/contracts';
 import type { StorageAdapter } from '@khat/platform';
-import type { OfferDocument, PhotoDocument, SupplyDocument } from './models.js';
+import type {
+  OfferAllocationDocument,
+  OfferDocument,
+  PhotoDocument,
+  SupplyDocument,
+} from './models.js';
 
 export function effectiveSupplyStatus(
   supply: Pick<SupplyDocument, 'status' | 'expiresAt'>,
   now = new Date(),
 ): SupplyDocument['status'] {
-  if (['WITHDRAWN', 'SOLD_OUT'].includes(supply.status)) return supply.status;
+  if (['WITHDRAWN', 'SOLD_OUT', 'CLOSED'].includes(supply.status)) return supply.status;
   if (supply.expiresAt.getTime() <= now.getTime()) return 'EXPIRED';
   return supply.status;
 }
@@ -15,7 +20,7 @@ export function effectiveOfferStatus(
   offer: Pick<OfferDocument, 'status' | 'availableUntil'>,
   now = new Date(),
 ): OfferDocument['status'] {
-  if (['WITHDRAWN', 'SOLD_OUT'].includes(offer.status)) return offer.status;
+  if (['WITHDRAWN', 'SOLD_OUT', 'CLOSED'].includes(offer.status)) return offer.status;
   if (offer.availableUntil.getTime() <= now.getTime()) return 'EXPIRED';
   return offer.status;
 }
@@ -104,4 +109,17 @@ export async function offerView(
     createdAt: offer.createdAt.toISOString(),
     updatedAt: offer.updatedAt.toISOString(),
   } as OfferView & { photos: ListingPhoto[] };
+}
+
+export function allocationView(allocation: OfferAllocationDocument): OfferAllocationView {
+  return {
+    id: allocation._id.toString(),
+    sourcePurchaseOrderId: allocation.sourcePurchaseOrderId.toString(),
+    exporterId: allocation.exporterId.toString(),
+    totalGrams: allocation.totalGrams,
+    allocatedGrams: allocation.allocatedGrams,
+    unallocatedGrams: Math.max(0, allocation.totalGrams - allocation.allocatedGrams),
+    createdAt: allocation.createdAt.toISOString(),
+    updatedAt: allocation.updatedAt.toISOString(),
+  };
 }
