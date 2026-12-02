@@ -15,6 +15,8 @@ export interface ValidatedRequestData {
 }
 
 declare global {
+  // Express declaration merging requires a namespace augmentation.
+  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       validated: ValidatedRequestData;
@@ -53,12 +55,14 @@ export function validate(schemas: ValidationSchemas) {
 
 export function validatedBody<T extends ZodTypeAny>(req: Request, schema: T): z.infer<T> {
   const result = schema.safeParse(req.validated?.body);
-  if (!result.success) throw AppError.badRequest('Request validation failed', result.error.flatten());
+  if (!result.success)
+    throw AppError.badRequest('Request validation failed', result.error.flatten());
   return result.data as z.infer<T>;
 }
 
 export function validatedQuery<T extends ZodTypeAny>(req: Request, schema: T): z.infer<T> {
   const result = schema.safeParse(req.validated?.query);
-  if (!result.success) throw AppError.badRequest('Request validation failed', result.error.flatten());
+  if (!result.success)
+    throw AppError.badRequest('Request validation failed', result.error.flatten());
   return result.data as z.infer<T>;
 }
