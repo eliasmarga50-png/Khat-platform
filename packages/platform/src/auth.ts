@@ -121,6 +121,26 @@ export function requirePermission(permission: Permission) {
   };
 }
 
+export function requireAnyPermission(...permissions: Permission[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.auth) return next(AppError.unauthenticated());
+    if (!permissions.some((permission) => hasPermission(req.auth!.role, permission))) {
+      return next(AppError.forbidden());
+    }
+    next();
+  };
+}
+
+export function requireSelfOrRoles(paramName = 'id', ...roles: Role[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.auth) return next(AppError.unauthenticated());
+    const targetId = req.params[paramName];
+    if (targetId && req.auth.sub === targetId) return next();
+    if (roles.includes(req.auth.role)) return next();
+    return next(AppError.forbidden());
+  };
+}
+
 export interface InternalIdentity {
   service: string;
   userId?: string;
@@ -141,7 +161,16 @@ function internalPayload(
   stationIds: string,
   correlationId: string,
 ): string {
-  return JSON.stringify([method.toUpperCase(), path, timestamp, service, userId, role, stationIds, correlationId]);
+  return JSON.stringify([
+    method.toUpperCase(),
+    path,
+    timestamp,
+    service,
+    userId,
+    role,
+    stationIds,
+    correlationId,
+  ]);
 }
 
 export function signInternalHeaders(input: {
@@ -161,7 +190,18 @@ export function signInternalHeaders(input: {
   const stationIds = (input.stationIds ?? []).join(',');
   const correlationId = input.correlationId ?? getCorrelationId();
   const signature = createHmac('sha256', input.secret)
-    .update(internalPayload(input.method, input.path, timestamp, input.service, userId, role, stationIds, correlationId))
+    .update(
+      internalPayload(
+        input.method,
+        input.path,
+        timestamp,
+        input.service,
+        userId,
+        role,
+        stationIds,
+        correlationId,
+      ),
+    )
     .digest('base64url');
   return {
     'x-internal-service': input.service,
@@ -191,7 +231,18 @@ export function verifyInternalRequest(req: Request, secret?: string): InternalId
   const correlationId = req.header('x-correlation-id') ?? '';
   const path = req.originalUrl.split('?')[0] ?? req.path;
   const expected = createHmac('sha256', configuredSecret)
-    .update(internalPayload(req.method, path, timestamp, service, userId, role, stationIds, correlationId))
+    .update(
+      internalPayload(
+        req.method,
+        path,
+        timestamp,
+        service,
+        userId,
+        role,
+        stationIds,
+        correlationId,
+      ),
+    )
     .digest('base64url');
   const provided = Buffer.from(signature);
   const expectedBuffer = Buffer.from(expected);
