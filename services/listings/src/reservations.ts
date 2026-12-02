@@ -1,10 +1,8 @@
-import mongoose, { type ClientSession } from 'mongoose';
+import type mongoose from 'mongoose';
+import type { ClientSession } from 'mongoose';
 import { Router } from 'express';
 import { z } from 'zod';
-import {
-  reservationRequestSchema,
-  reservationResultSchema,
-} from '@khat/contracts';
+import { reservationRequestSchema, reservationResultSchema } from '@khat/contracts';
 import {
   AppError,
   asyncHandler,
@@ -237,56 +235,65 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
         }
         return res
           .status(200)
-          .json(result(existing, await remainingFor(runtime, existing.resourceType, existing.resourceId.toString())));
+          .json(
+            result(
+              existing,
+              await remainingFor(runtime, existing.resourceType, existing.resourceId.toString()),
+            ),
+          );
       }
       let reservation: ReservationDocument | null = null;
       try {
-        await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-          reservation = await reserveResource(runtime, body, session);
-          if (!reservation) throw AppError.internal();
-          const createdReservation = reservation as ReservationDocument;
-          await audit(
-            runtime,
-            {
-              actorId: null,
-              actorType: 'SERVICE',
-              action: 'RESERVATION_CREATED',
-              resourceType: body.resourceType,
-              resourceId: body.resourceId,
-              after: {
-                orderId: body.orderId,
-                quantityGrams: body.quantityGrams,
-                reservationId: createdReservation._id.toString(),
+        await withTransaction(
+          runtime.db.connection,
+          runtime.db.transactionsEnabled,
+          async (session) => {
+            reservation = await reserveResource(runtime, body, session);
+            if (!reservation) throw AppError.internal();
+            const createdReservation = reservation as ReservationDocument;
+            await audit(
+              runtime,
+              {
+                actorId: null,
+                actorType: 'SERVICE',
+                action: 'RESERVATION_CREATED',
+                resourceType: body.resourceType,
+                resourceId: body.resourceId,
+                after: {
+                  orderId: body.orderId,
+                  quantityGrams: body.quantityGrams,
+                  reservationId: createdReservation._id.toString(),
+                },
               },
-            },
-            session,
-          );
-          if (body.resourceType === 'SUPPLY') {
-            const supply = await runtime.db.models.Supply.findById(body.resourceId).session(
-              session ?? null,
+              session,
             );
-            if (supply) {
-              await enqueueOutboxEvent(
-                runtime.db.outbox,
-                listingEvent(
-                  'listing.supply.updated',
-                  'Supply',
-                  body.resourceId,
-                  {
-                    supplyId: body.resourceId,
-                    representativeId: supply.representativeId.toString(),
-                    stationId: supply.stationId.toString(),
-                    status: supply.status,
-                    quantityGrams: supply.quantityGrams,
-                    expiresAt: supply.expiresAt.toISOString(),
-                  },
-                  req.internal?.correlationId ?? 'reservation',
-                ),
-                session,
+            if (body.resourceType === 'SUPPLY') {
+              const supply = await runtime.db.models.Supply.findById(body.resourceId).session(
+                session ?? null,
               );
+              if (supply) {
+                await enqueueOutboxEvent(
+                  runtime.db.outbox,
+                  listingEvent(
+                    'listing.supply.updated',
+                    'Supply',
+                    body.resourceId,
+                    {
+                      supplyId: body.resourceId,
+                      representativeId: supply.representativeId.toString(),
+                      stationId: supply.stationId.toString(),
+                      status: supply.status,
+                      quantityGrams: supply.quantityGrams,
+                      expiresAt: supply.expiresAt.toISOString(),
+                    },
+                    req.internal?.correlationId ?? 'reservation',
+                  ),
+                  session,
+                );
+              }
             }
-          }
-        });
+          },
+        );
       } catch (error) {
         if ((error as { code?: number }).code === 11000) {
           const duplicate = await runtime.db.models.Reservation.findOne({ orderId: body.orderId });
@@ -296,7 +303,11 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
               .json(
                 result(
                   duplicate,
-                  await remainingFor(runtime, duplicate.resourceType, duplicate.resourceId.toString()),
+                  await remainingFor(
+                    runtime,
+                    duplicate.resourceType,
+                    duplicate.resourceId.toString(),
+                  ),
                 ),
               );
           }
@@ -305,14 +316,20 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
       }
       if (!reservation) throw AppError.internal();
       const finalReservation = reservation as ReservationDocument;
-      res.status(201).json(
-        reservationResultSchema.parse(
-          result(
-            finalReservation,
-            await remainingFor(runtime, finalReservation.resourceType, finalReservation.resourceId.toString()),
+      res
+        .status(201)
+        .json(
+          reservationResultSchema.parse(
+            result(
+              finalReservation,
+              await remainingFor(
+                runtime,
+                finalReservation.resourceType,
+                finalReservation.resourceId.toString(),
+              ),
+            ),
           ),
-        ),
-      );
+        );
     }),
   );
 
@@ -330,39 +347,49 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
       if (reservation.status === 'CONSUMED') {
         throw AppError.conflict('Consumed reservation cannot be released');
       }
-      await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-        const released = await runtime.db.models.Reservation.findOneAndUpdate(
-          { _id: reservation._id, status: 'ACTIVE' },
-          { $set: { status: 'RELEASED', releasedAt: new Date(), reason: body.reason } },
-          { new: true, ...(session ? { session } : {}) },
-        );
-        if (!released) return;
-        if (reservation.resourceType === 'SUPPLY') {
-          await runtime.db.models.Supply.updateOne(
-            { _id: reservation.resourceId },
-            statusPipeline('release', reservation.quantityGrams) as mongoose.UpdateQuery<SupplyDocument>,
-            session ? { session } : {},
+      await withTransaction(
+        runtime.db.connection,
+        runtime.db.transactionsEnabled,
+        async (session) => {
+          const released = await runtime.db.models.Reservation.findOneAndUpdate(
+            { _id: reservation._id, status: 'ACTIVE' },
+            { $set: { status: 'RELEASED', releasedAt: new Date(), reason: body.reason } },
+            { new: true, ...(session ? { session } : {}) },
           );
-        } else {
-          await runtime.db.models.Offer.updateOne(
-            { _id: reservation.resourceId },
-            statusPipeline('release', reservation.quantityGrams) as mongoose.UpdateQuery<OfferDocument>,
-            session ? { session } : {},
+          if (!released) return;
+          if (reservation.resourceType === 'SUPPLY') {
+            await runtime.db.models.Supply.updateOne(
+              { _id: reservation.resourceId },
+              statusPipeline(
+                'release',
+                reservation.quantityGrams,
+              ) as mongoose.UpdateQuery<SupplyDocument>,
+              session ? { session } : {},
+            );
+          } else {
+            await runtime.db.models.Offer.updateOne(
+              { _id: reservation.resourceId },
+              statusPipeline(
+                'release',
+                reservation.quantityGrams,
+              ) as mongoose.UpdateQuery<OfferDocument>,
+              session ? { session } : {},
+            );
+          }
+          await audit(
+            runtime,
+            {
+              actorId: null,
+              actorType: 'SERVICE',
+              action: 'RESERVATION_RELEASED',
+              resourceType: reservation.resourceType,
+              resourceId: reservation.resourceId.toString(),
+              after: { orderId: reservation.orderId.toString(), reason: body.reason },
+            },
+            session,
           );
-        }
-        await audit(
-          runtime,
-          {
-            actorId: null,
-            actorType: 'SERVICE',
-            action: 'RESERVATION_RELEASED',
-            resourceType: reservation.resourceType,
-            resourceId: reservation.resourceId.toString(),
-            after: { orderId: reservation.orderId.toString(), reason: body.reason },
-          },
-          session,
-        );
-      });
+        },
+      );
       res.status(200).json(result(reservation));
     }),
   );
@@ -378,39 +405,49 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
       if (reservation.status !== 'ACTIVE') {
         throw AppError.conflict('Only active reservations can be consumed');
       }
-      await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-        const consumed = await runtime.db.models.Reservation.findOneAndUpdate(
-          { _id: reservation._id, status: 'ACTIVE' },
-          { $set: { status: 'CONSUMED', consumedAt: new Date() } },
-          { new: true, ...(session ? { session } : {}) },
-        );
-        if (!consumed) return;
-        if (reservation.resourceType === 'SUPPLY') {
-          await runtime.db.models.Supply.updateOne(
-            { _id: reservation.resourceId },
-            statusPipeline('consume', reservation.quantityGrams) as mongoose.UpdateQuery<SupplyDocument>,
-            session ? { session } : {},
+      await withTransaction(
+        runtime.db.connection,
+        runtime.db.transactionsEnabled,
+        async (session) => {
+          const consumed = await runtime.db.models.Reservation.findOneAndUpdate(
+            { _id: reservation._id, status: 'ACTIVE' },
+            { $set: { status: 'CONSUMED', consumedAt: new Date() } },
+            { new: true, ...(session ? { session } : {}) },
           );
-        } else {
-          await runtime.db.models.Offer.updateOne(
-            { _id: reservation.resourceId },
-            statusPipeline('consume', reservation.quantityGrams) as mongoose.UpdateQuery<OfferDocument>,
-            session ? { session } : {},
+          if (!consumed) return;
+          if (reservation.resourceType === 'SUPPLY') {
+            await runtime.db.models.Supply.updateOne(
+              { _id: reservation.resourceId },
+              statusPipeline(
+                'consume',
+                reservation.quantityGrams,
+              ) as mongoose.UpdateQuery<SupplyDocument>,
+              session ? { session } : {},
+            );
+          } else {
+            await runtime.db.models.Offer.updateOne(
+              { _id: reservation.resourceId },
+              statusPipeline(
+                'consume',
+                reservation.quantityGrams,
+              ) as mongoose.UpdateQuery<OfferDocument>,
+              session ? { session } : {},
+            );
+          }
+          await audit(
+            runtime,
+            {
+              actorId: null,
+              actorType: 'SERVICE',
+              action: 'RESERVATION_CONSUMED',
+              resourceType: reservation.resourceType,
+              resourceId: reservation.resourceId.toString(),
+              after: { orderId: reservation.orderId.toString() },
+            },
+            session,
           );
-        }
-        await audit(
-          runtime,
-          {
-            actorId: null,
-            actorType: 'SERVICE',
-            action: 'RESERVATION_CONSUMED',
-            resourceType: reservation.resourceType,
-            resourceId: reservation.resourceId.toString(),
-            after: { orderId: reservation.orderId.toString() },
-          },
-          session,
-        );
-      });
+        },
+      );
       res.status(200).json(result(reservation));
     }),
   );

@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { Logger } from 'pino';
+import type { ClientSession } from 'mongoose';
 import {
   AppError,
   appendAudit,
@@ -45,7 +46,7 @@ export async function audit(
     after?: unknown;
     reason?: string | null;
   },
-  session: import('mongoose').ClientSession | null,
+  session: ClientSession | null,
 ): Promise<void> {
   await appendAudit(
     runtime.db.audit,
