@@ -47,7 +47,10 @@ export interface AuditChainState {
   hash: string;
 }
 
-export function buildAuditEntry(input: AuditEntryInput, previous: AuditChainState): {
+export function buildAuditEntry(
+  input: AuditEntryInput,
+  previous: AuditChainState,
+): {
   sequence: number;
   previousHash: string;
   hash: string;
@@ -88,7 +91,10 @@ export function verifyAuditChain(
   let previous = genesis;
   for (const entry of entries) {
     if (entry.previousHash !== previous) return false;
-    const { hash, previousHash: _previousHash, ...body } = entry;
+    const hash = entry.hash;
+    const body = Object.fromEntries(
+      Object.entries(entry).filter(([key]) => key !== 'hash' && key !== 'previousHash'),
+    );
     if (hashAuditEntry(previous, body) !== hash) return false;
     previous = hash;
   }
@@ -115,11 +121,16 @@ const auditSchema = new mongoose.Schema(
 auditSchema.index({ resourceType: 1, resourceId: 1, sequence: 1 }, { unique: true });
 auditSchema.index({ actorId: 1, occurredAt: -1 });
 
-export type AuditDocument = mongoose.InferSchemaType<typeof auditSchema> & { _id: mongoose.Types.ObjectId };
+export type AuditDocument = mongoose.InferSchemaType<typeof auditSchema> & {
+  _id: mongoose.Types.ObjectId;
+};
 export type AuditModel = Model<AuditDocument>;
 
 export function createAuditModel(connection: Connection): AuditModel {
-  return (connection.models.AuditLog as AuditModel) ?? connection.model<AuditDocument>('AuditLog', auditSchema);
+  return (
+    (connection.models.AuditLog as AuditModel) ??
+    connection.model<AuditDocument>('AuditLog', auditSchema)
+  );
 }
 
 /** Appends an entry using optimistic sequence control; caller may pass a session. */
@@ -134,8 +145,13 @@ export async function appendAudit(
       .sort({ sequence: -1 })
       .session(session ?? null)
       .lean();
-    const previous = last ? { sequence: last.sequence, hash: last.hash } : { sequence: 0, hash: GENESIS_HASH };
-    const entry = buildAuditEntry({ ...input, occurredAt: input.occurredAt ?? new Date() }, previous);
+    const previous = last
+      ? { sequence: last.sequence, hash: last.hash }
+      : { sequence: 0, hash: GENESIS_HASH };
+    const entry = buildAuditEntry(
+      { ...input, occurredAt: input.occurredAt ?? new Date() },
+      previous,
+    );
     try {
       await model.create([entry], { session: session ?? undefined });
       return { hash: entry.hash, sequence: entry.sequence };

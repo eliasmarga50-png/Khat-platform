@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Redis } from 'ioredis';
 import type { Logger } from 'pino';
-import { domainEventSchema, parseEventData, type DomainEvent, type EventType, type UnknownDomainEvent } from '@khat/contracts';
+import {
+  domainEventSchema,
+  parseEventData,
+  type DomainEvent,
+  type EventType,
+  type UnknownDomainEvent,
+} from '@khat/contracts';
 import { sleep } from './server.js';
 
 export interface EventPublisher {
@@ -76,7 +82,8 @@ export class RedisEventBus implements EventPublisher {
   }
 
   async close(): Promise<void> {
-    if (this.client.status !== 'end') await this.client.quit().catch(() => this.client.disconnect());
+    if (this.client.status !== 'end')
+      await this.client.quit().catch(() => this.client.disconnect());
     this.connected = false;
   }
 }
@@ -155,7 +162,9 @@ export class DurableEventConsumer {
       enableReadyCheck: true,
       connectTimeout: 5000,
     });
-    this.client.on('error', (error) => this.logger.error({ err: error }, 'event consumer redis error'));
+    this.client.on('error', (error) =>
+      this.logger.error({ err: error }, 'event consumer redis error'),
+    );
   }
 
   async init(): Promise<void> {
@@ -255,7 +264,8 @@ export class DurableEventConsumer {
         100,
       )) as unknown as Array<[string, string, number, number]>;
       if (!Array.isArray(pending)) return;
-      for (const [id, _consumer, idle, deliveryCount] of pending) {
+      for (const pendingEntry of pending) {
+        const [id, , idle, deliveryCount] = pendingEntry;
         if (idle < this.options.reclaimIdleMs) continue;
         if (deliveryCount >= this.options.maxAttempts) {
           const claimed = (await this.client.xclaim(
