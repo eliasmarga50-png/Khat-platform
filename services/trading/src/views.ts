@@ -2,10 +2,7 @@ import type { NegotiationView, OrderView } from '@khat/contracts';
 import { allowedNegotiationActions } from './domain.js';
 import type { NegotiationDocument, OrderDocument } from './models.js';
 
-export function negotiationView(
-  negotiation: NegotiationDocument,
-  userId: string,
-): NegotiationView {
+export function negotiationView(negotiation: NegotiationDocument, userId: string): NegotiationView {
   return {
     id: negotiation._id.toString(),
     stage: negotiation.stage,

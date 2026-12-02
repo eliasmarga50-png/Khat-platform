@@ -21,12 +21,7 @@ import {
   validatedBody,
   withTransaction,
 } from '@khat/platform';
-import {
-  appendOrderHistory,
-  paymentPolicyFor,
-  paymentSupports,
-  stageFor,
-} from './domain.js';
+import { appendOrderHistory, paymentPolicyFor, paymentSupports, stageFor } from './domain.js';
 import { tradingEvent } from './events.js';
 import {
   audit,

@@ -1,4 +1,3 @@
-
 import { startHttpServer } from '@khat/platform';
 import { buildTradingService } from './build.js';
 
