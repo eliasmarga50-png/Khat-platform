@@ -7,6 +7,10 @@ export interface MongoOptions {
   transactions?: boolean;
 }
 
+export function supportsMongoTransactions(hello: { setName?: unknown; msg?: string }): boolean {
+  return Boolean(hello.setName) || hello.msg === 'isdbgrid';
+}
+
 export interface MongoHandle {
   connection: Connection;
   transactionsEnabled: boolean;
@@ -26,7 +30,20 @@ export async function connectMongo(options: MongoOptions): Promise<MongoHandle> 
   connection.on('disconnected', () => {
     // The process logger records health state; drivers reconnect automatically.
   });
-  await connection.asPromise();
+  try {
+    await connection.asPromise();
+    if (options.transactions) {
+      const hello = await connection.db!.admin().command({ hello: 1 });
+      if (!supportsMongoTransactions(hello)) {
+        throw new Error(
+          `${options.serviceName}: MongoDB transactions are enabled, but the server is not a replica set or sharded cluster`,
+        );
+      }
+    }
+  } catch (error) {
+    await connection.close().catch(() => undefined);
+    throw error;
+  }
   return {
     connection,
     transactionsEnabled: options.transactions ?? false,
