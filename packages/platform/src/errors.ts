@@ -149,7 +149,13 @@ export function errorHandler(deps: ErrorHandlerDeps) {
       });
     } else {
       deps.logger.warn(
-        { correlationId, method: req.method, path: req.path, statusCode: appError.status, code: appError.code },
+        {
+          correlationId,
+          method: req.method,
+          path: req.path,
+          statusCode: appError.status,
+          code: appError.code,
+        },
         'request rejected',
       );
     }

@@ -29,8 +29,7 @@ export interface LoggerOptions {
 
 export function createLogger(options: LoggerOptions): Logger {
   const pretty =
-    options.pretty ??
-    (options.nodeEnv === 'development' && process.stdout.isTTY === true);
+    options.pretty ?? (options.nodeEnv === 'development' && process.stdout.isTTY === true);
   return pino({
     name: options.serviceName,
     level: options.level,
