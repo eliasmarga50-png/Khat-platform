@@ -59,7 +59,10 @@ export function loadConfig<T extends z.ZodRawShape>(
     loadDotenv({ quiet: true });
   }
   const schema = baseEnvSchema.and(extra);
-  const result = schema.safeParse({ ...process.env, SERVICE_NAME: process.env.SERVICE_NAME ?? serviceName });
+  const result = schema.safeParse({
+    ...process.env,
+    SERVICE_NAME: process.env.SERVICE_NAME ?? serviceName,
+  });
   if (!result.success) {
     const fields = result.error.issues.map((issue) => issue.path.join('.')).join(', ');
     throw new Error(`Invalid configuration for ${serviceName}: ${fields}`);
@@ -69,7 +72,9 @@ export function loadConfig<T extends z.ZodRawShape>(
   env.JWT_PRIVATE_KEY = normalizePem(env.JWT_PRIVATE_KEY);
   if (env.NODE_ENV === 'production') {
     if (!env.JWT_PUBLIC_KEY || !env.INTERNAL_HMAC_SECRET) {
-      throw new Error(`${serviceName}: JWT_PUBLIC_KEY and INTERNAL_HMAC_SECRET are required in production`);
+      throw new Error(
+        `${serviceName}: JWT_PUBLIC_KEY and INTERNAL_HMAC_SECRET are required in production`,
+      );
     }
     if (env.CORS_ORIGINS === '*' || env.CORS_ORIGINS.includes('*')) {
       throw new Error(`${serviceName}: wildcard CORS is not permitted in production`);
