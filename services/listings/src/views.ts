@@ -42,7 +42,10 @@ export async function supplyView(
   freshnessWindowHours: number,
   now = new Date(),
 ): Promise<SupplyView> {
-  const remainingGrams = Math.max(0, supply.quantityGrams - supply.reservedGrams - supply.soldGrams);
+  const remainingGrams = Math.max(
+    0,
+    supply.quantityGrams - supply.reservedGrams - supply.soldGrams,
+  );
   return {
     id: supply._id.toString(),
     representativeId: supply.representativeId.toString(),
@@ -88,7 +91,10 @@ export async function offerView(
     currency: offer.currency,
     quality: offer.quality,
     availableUntil: offer.availableUntil.toISOString(),
-    remainingSeconds: Math.max(0, Math.floor((offer.availableUntil.getTime() - now.getTime()) / 1000)),
+    remainingSeconds: Math.max(
+      0,
+      Math.floor((offer.availableUntil.getTime() - now.getTime()) / 1000),
+    ),
     isExpired: offer.availableUntil.getTime() <= now.getTime(),
     collectionTerms: offer.collectionTerms,
     deliveryTerms: offer.deliveryTerms,

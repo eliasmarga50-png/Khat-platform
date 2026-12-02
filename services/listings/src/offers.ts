@@ -211,7 +211,9 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
         runtime.db.models.Offer.countDocuments(filter),
       ]);
       const items = await Promise.all(
-        documents.map((document) => offerView(document as unknown as OfferDocument, runtime.storage)),
+        documents.map((document) =>
+          offerView(document as unknown as OfferDocument, runtime.storage),
+        ),
       );
       res.json({ items, ...pageMeta(query, total) });
     }),
@@ -248,62 +250,66 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
       await allocateGrams(runtime, allocation._id, body.quantityGrams);
       let offer: OfferDocument | null = null;
       try {
-        await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-          const [created] = await runtime.db.models.Offer.create(
-            [
+        await withTransaction(
+          runtime.db.connection,
+          runtime.db.transactionsEnabled,
+          async (session) => {
+            const [created] = await runtime.db.models.Offer.create(
+              [
+                {
+                  exporterId: req.auth!.sub,
+                  sourcePurchaseOrderId: body.sourcePurchaseOrderId,
+                  title: body.title,
+                  description: body.description ?? null,
+                  quantityGrams: body.quantityGrams,
+                  pricePerKgMinor: body.pricePerKgMinor,
+                  currency: body.currency,
+                  quality: body.quality,
+                  availableUntil,
+                  collectionTerms: body.collectionTerms ?? null,
+                  deliveryTerms: body.deliveryTerms ?? null,
+                  status: 'DRAFT',
+                },
+              ],
+              session ? { session } : {},
+            );
+            offer = created as OfferDocument;
+            if (!offer) throw AppError.internal('Offer creation failed');
+            await audit(
+              runtime,
               {
-                exporterId: req.auth!.sub,
-                sourcePurchaseOrderId: body.sourcePurchaseOrderId,
-                title: body.title,
-                description: body.description ?? null,
-                quantityGrams: body.quantityGrams,
-                pricePerKgMinor: body.pricePerKgMinor,
-                currency: body.currency,
-                quality: body.quality,
-                availableUntil,
-                collectionTerms: body.collectionTerms ?? null,
-                deliveryTerms: body.deliveryTerms ?? null,
-                status: 'DRAFT',
+                actorId: req.auth!.sub,
+                action: 'OFFER_CREATED',
+                resourceType: 'Offer',
+                resourceId: offer._id.toString(),
+                after: {
+                  sourcePurchaseOrderId: body.sourcePurchaseOrderId,
+                  quantityGrams: body.quantityGrams,
+                  pricePerKgMinor: body.pricePerKgMinor,
+                  currency: body.currency,
+                },
               },
-            ],
-            session ? { session } : {},
-          );
-          offer = created as OfferDocument;
-          if (!offer) throw AppError.internal('Offer creation failed');
-          await audit(
-            runtime,
-            {
-              actorId: req.auth!.sub,
-              action: 'OFFER_CREATED',
-              resourceType: 'Offer',
-              resourceId: offer._id.toString(),
-              after: {
-                sourcePurchaseOrderId: body.sourcePurchaseOrderId,
-                quantityGrams: body.quantityGrams,
-                pricePerKgMinor: body.pricePerKgMinor,
-                currency: body.currency,
-              },
-            },
-            session,
-          );
-          await enqueueOutboxEvent(
-            runtime.db.outbox,
-            listingEvent(
-              'listing.offer.created',
-              'Offer',
-              offer._id.toString(),
-              {
-                offerId: offer._id.toString(),
-                exporterId: req.auth!.sub,
-                status: 'DRAFT',
-                quantityGrams: body.quantityGrams,
-                availableUntil: availableUntil.toISOString(),
-              },
-              req.header('x-correlation-id') ?? 'offer-create',
-            ),
-            session,
-          );
-        });
+              session,
+            );
+            await enqueueOutboxEvent(
+              runtime.db.outbox,
+              listingEvent(
+                'listing.offer.created',
+                'Offer',
+                offer._id.toString(),
+                {
+                  offerId: offer._id.toString(),
+                  exporterId: req.auth!.sub,
+                  status: 'DRAFT',
+                  quantityGrams: body.quantityGrams,
+                  availableUntil: availableUntil.toISOString(),
+                },
+                req.header('x-correlation-id') ?? 'offer-create',
+              ),
+              session,
+            );
+          },
+        );
       } catch (error) {
         await releaseGrams(runtime, allocation._id, body.quantityGrams);
         throw error;
@@ -360,7 +366,10 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
         });
         if (sourceOrder.listingId) {
           const sourceSupply = await runtime.db.models.Supply.findById(sourceOrder.listingId);
-          if (!sourceSupply || new Date(body.availableUntil).getTime() > sourceSupply.expiresAt.getTime()) {
+          if (
+            !sourceSupply ||
+            new Date(body.availableUntil).getTime() > sourceSupply.expiresAt.getTime()
+          ) {
             throw AppError.badRequest('Offer cannot outlive the source freshness window');
           }
         }
@@ -416,7 +425,8 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
       if (offer.status === 'ACTIVE' || offer.status === 'PARTIALLY_RESERVED') {
         return res.json(await offerView(offer, runtime.storage));
       }
-      if (offer.status !== 'DRAFT') throw AppError.invalidTransition('Only drafts can be published');
+      if (offer.status !== 'DRAFT')
+        throw AppError.invalidTransition('Only drafts can be published');
       if (offer.availableUntil.getTime() <= Date.now()) {
         throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Offer has expired');
       }
@@ -560,7 +570,10 @@ export function createOfferRouter(runtime: ListingsRuntime): Router {
     asyncHandler(async (req, res) => {
       const offer = await runtime.db.models.Offer.findById(req.params.id);
       if (!offer) throw AppError.notFound('Offer not found');
-      if (effectiveOfferStatus(offer) !== 'ACTIVE' && effectiveOfferStatus(offer) !== 'PARTIALLY_RESERVED') {
+      if (
+        effectiveOfferStatus(offer) !== 'ACTIVE' &&
+        effectiveOfferStatus(offer) !== 'PARTIALLY_RESERVED'
+      ) {
         throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Offer is not currently available');
       }
       res.json({

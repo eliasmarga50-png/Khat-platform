@@ -26,7 +26,13 @@ import {
   withTransaction,
 } from '@khat/platform';
 import { listingEvent } from './events.js';
-import { audit, authMiddleware, repOnly, uploadErrorMiddleware, type ListingsRuntime } from './http.js';
+import {
+  audit,
+  authMiddleware,
+  repOnly,
+  uploadErrorMiddleware,
+  type ListingsRuntime,
+} from './http.js';
 import type { SupplyDocument } from './models.js';
 import { processPhoto } from './photo.js';
 import { effectiveSupplyStatus, supplyView } from './views.js';
@@ -172,56 +178,60 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
       const expiresAt = calculateExpiry(harvestAt, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS);
       validateDates({ harvestAt, availableAt, expiresAt, now: new Date() });
       let created: SupplyDocument | null = null;
-      await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-        const [supply] = await runtime.db.models.Supply.create(
-          [
+      await withTransaction(
+        runtime.db.connection,
+        runtime.db.transactionsEnabled,
+        async (session) => {
+          const [supply] = await runtime.db.models.Supply.create(
+            [
+              {
+                representativeId: req.auth!.sub,
+                stationId: body.stationId,
+                stationName: station.name,
+                quantityGrams: body.quantityGrams,
+                harvestAt,
+                availableAt,
+                expiresAt,
+                quality: body.quality,
+                notes: body.notes ?? null,
+                status: 'DRAFT',
+              },
+            ],
+            session ? { session } : {},
+          );
+          created = supply as SupplyDocument;
+          if (!created) throw AppError.internal('Supply creation failed');
+          await audit(
+            runtime,
             {
-              representativeId: req.auth!.sub,
-              stationId: body.stationId,
-              stationName: station.name,
-              quantityGrams: body.quantityGrams,
-              harvestAt,
-              availableAt,
-              expiresAt,
-              quality: body.quality,
-              notes: body.notes ?? null,
-              status: 'DRAFT',
+              actorId: req.auth!.sub,
+              action: 'SUPPLY_CREATED',
+              resourceType: 'Supply',
+              resourceId: created._id.toString(),
+              after: { stationId: body.stationId, quantityGrams: body.quantityGrams, expiresAt },
             },
-          ],
-          session ? { session } : {},
-        );
-        created = supply as SupplyDocument;
-        if (!created) throw AppError.internal('Supply creation failed');
-        await audit(
-          runtime,
-          {
-            actorId: req.auth!.sub,
-            action: 'SUPPLY_CREATED',
-            resourceType: 'Supply',
-            resourceId: created._id.toString(),
-            after: { stationId: body.stationId, quantityGrams: body.quantityGrams, expiresAt },
-          },
-          session,
-        );
-        await enqueueOutboxEvent(
-          runtime.db.outbox,
-          listingEvent(
-            'listing.supply.created',
-            'Supply',
-            created._id.toString(),
-            {
-              supplyId: created._id.toString(),
-              representativeId: req.auth!.sub,
-              stationId: body.stationId,
-              status: 'DRAFT',
-              quantityGrams: body.quantityGrams,
-              expiresAt: expiresAt.toISOString(),
-            },
-            req.header('x-correlation-id') ?? 'supply-create',
-          ),
-          session,
-        );
-      });
+            session,
+          );
+          await enqueueOutboxEvent(
+            runtime.db.outbox,
+            listingEvent(
+              'listing.supply.created',
+              'Supply',
+              created._id.toString(),
+              {
+                supplyId: created._id.toString(),
+                representativeId: req.auth!.sub,
+                stationId: body.stationId,
+                status: 'DRAFT',
+                quantityGrams: body.quantityGrams,
+                expiresAt: expiresAt.toISOString(),
+              },
+              req.header('x-correlation-id') ?? 'supply-create',
+            ),
+            session,
+          );
+        },
+      );
       if (!created) throw AppError.internal();
       res
         .status(201)
@@ -286,9 +296,7 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
         throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'This supply listing has expired');
       }
       if (!['FARMER_REP', 'EXPORTER', 'ADMIN'].includes(role)) throw AppError.forbidden();
-      res.json(
-        await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
-      );
+      res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
     }),
   );
 
@@ -334,11 +342,7 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
           resourceType: 'Supply',
           resourceId: supply._id.toString(),
           before,
-          after: await supplyView(
-            supply,
-            runtime.storage,
-            runtime.env.KHAT_FRESHNESS_WINDOW_HOURS,
-          ),
+          after: await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
         },
         null,
       );
@@ -359,9 +363,7 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
           req.header('x-correlation-id') ?? 'supply-update',
         ),
       );
-      res.json(
-        await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
-      );
+      res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
     }),
   );
 
@@ -417,9 +419,7 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
           req.header('x-correlation-id') ?? 'supply-publish',
         ),
       );
-      res.json(
-        await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
-      );
+      res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
     }),
   );
 
@@ -477,9 +477,7 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
           req.header('x-correlation-id') ?? 'supply-withdraw',
         ),
       );
-      res.json(
-        await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS),
-      );
+      res.json(await supplyView(supply, runtime.storage, runtime.env.KHAT_FRESHNESS_WINDOW_HOURS));
     }),
   );
 
@@ -506,7 +504,11 @@ export function createSupplyRouter(runtime: ListingsRuntime): Router {
       });
       const photoId = new mongoose.Types.ObjectId();
       const updated = await runtime.db.models.Supply.findOneAndUpdate(
-        { _id: supply._id, representativeId: req.auth!.sub, photos: { $size: supply.photos.length } },
+        {
+          _id: supply._id,
+          representativeId: req.auth!.sub,
+          photos: { $size: supply.photos.length },
+        },
         { $push: { photos: { _id: photoId, ...photo } } },
         { new: true },
       );
