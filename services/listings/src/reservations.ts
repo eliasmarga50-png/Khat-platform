@@ -57,7 +57,7 @@ function statusPipeline(
         $set: {
           status: {
             $cond: [
-              { $in: ['$status', ['EXPIRED', 'WITHDRAWN']] },
+              { $in: ['$status', ['EXPIRED', 'WITHDRAWN', 'SUSPENDED', 'CLOSED']] },
               '$status',
               {
                 $cond: [
@@ -90,7 +90,7 @@ function statusPipeline(
       $set: {
         status: {
           $cond: [
-            { $in: ['$status', ['EXPIRED', 'WITHDRAWN']] },
+            { $in: ['$status', ['EXPIRED', 'WITHDRAWN', 'SUSPENDED', 'CLOSED']] },
             '$status',
             {
               $cond: [
@@ -390,7 +390,14 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
           );
         },
       );
-      res.status(200).json(result(reservation));
+      res
+        .status(200)
+        .json(
+          result(
+            reservation,
+            await remainingFor(runtime, reservation.resourceType, reservation.resourceId.toString()),
+          ),
+        );
     }),
   );
 
@@ -401,7 +408,20 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
     asyncHandler(async (req, res) => {
       const reservation = await runtime.db.models.Reservation.findById(req.params.id);
       if (!reservation) throw AppError.notFound('Reservation not found');
-      if (reservation.status === 'CONSUMED') return res.status(200).json(result(reservation));
+      if (reservation.status === 'CONSUMED') {
+        return res
+          .status(200)
+          .json(
+            result(
+              reservation,
+              await remainingFor(
+                runtime,
+                reservation.resourceType,
+                reservation.resourceId.toString(),
+              ),
+            ),
+          );
+      }
       if (reservation.status !== 'ACTIVE') {
         throw AppError.conflict('Only active reservations can be consumed');
       }
@@ -448,7 +468,14 @@ export function createReservationRouter(runtime: ListingsRuntime): Router {
           );
         },
       );
-      res.status(200).json(result(reservation));
+      res
+        .status(200)
+        .json(
+          result(
+            reservation,
+            await remainingFor(runtime, reservation.resourceType, reservation.resourceId.toString()),
+          ),
+        );
     }),
   );
 
