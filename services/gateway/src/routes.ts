@@ -88,6 +88,10 @@ interface RouteDefinition {
 }
 
 const idParams = z.object({ id: z.string().regex(/^[a-f\d]{24}$/i) });
+const photoIdParams = z.object({
+  id: z.string().regex(/^[a-f\d]{24}$/i),
+  photoId: z.string().regex(/^[a-f\d]{24}$/i),
+});
 
 function route(definition: RouteDefinition): RouteDefinition {
   return definition;
@@ -326,6 +330,24 @@ const routes: RouteDefinition[] = [
   }),
   route({
     method: 'post',
+    path: `/api/v1${Routes.supplies.suspend(':id')}`,
+    service: 'listings',
+    roles: ['FARMER_REP', 'ADMIN'],
+    body: orderActionSchema,
+    params: idParams,
+    limiter: 'write',
+  }),
+  route({
+    method: 'post',
+    path: `/api/v1${Routes.supplies.close(':id')}`,
+    service: 'listings',
+    roles: ['FARMER_REP'],
+    body: orderActionSchema,
+    params: idParams,
+    limiter: 'write',
+  }),
+  route({
+    method: 'post',
     path: `/api/v1${Routes.supplies.withdraw(':id')}`,
     service: 'listings',
     roles: ['FARMER_REP'],
@@ -341,14 +363,29 @@ const routes: RouteDefinition[] = [
     params: idParams,
     limiter: 'write',
   }),
+  route({
+    method: 'delete',
+    path: `/api/v1${Routes.supplies.deletePhoto(':id', ':photoId')}`,
+    service: 'listings',
+    roles: ['FARMER_REP'],
+    params: photoIdParams,
+    limiter: 'write',
+  }),
 
-  // Exporter offers
+  // Exporter offers & purchased inventory
   route({
     method: 'get',
     path: `/api/v1${Routes.offers.list}`,
     service: 'listings',
     roles: ['EXPORTER', 'BUYER', 'ADMIN'],
     query: offerQuerySchema,
+  }),
+  route({
+    method: 'get',
+    path: `/api/v1${Routes.offers.inventory}`,
+    service: 'listings',
+    roles: ['EXPORTER'],
+    query: paginationQuerySchema,
   }),
   route({
     method: 'post',
@@ -384,6 +421,24 @@ const routes: RouteDefinition[] = [
   }),
   route({
     method: 'post',
+    path: `/api/v1${Routes.offers.suspend(':id')}`,
+    service: 'listings',
+    roles: ['EXPORTER', 'ADMIN'],
+    body: orderActionSchema,
+    params: idParams,
+    limiter: 'write',
+  }),
+  route({
+    method: 'post',
+    path: `/api/v1${Routes.offers.close(':id')}`,
+    service: 'listings',
+    roles: ['EXPORTER'],
+    body: orderActionSchema,
+    params: idParams,
+    limiter: 'write',
+  }),
+  route({
+    method: 'post',
     path: `/api/v1${Routes.offers.withdraw(':id')}`,
     service: 'listings',
     roles: ['EXPORTER'],
@@ -397,6 +452,14 @@ const routes: RouteDefinition[] = [
     service: 'listings',
     roles: ['EXPORTER'],
     params: idParams,
+    limiter: 'write',
+  }),
+  route({
+    method: 'delete',
+    path: `/api/v1${Routes.offers.deletePhoto(':id', ':photoId')}`,
+    service: 'listings',
+    roles: ['EXPORTER'],
+    params: photoIdParams,
     limiter: 'write',
   }),
 
