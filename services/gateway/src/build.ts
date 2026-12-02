@@ -1,4 +1,4 @@
-import { Router, type Express } from 'express';
+import { Router, type Express, type Response } from 'express';
 import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import RedisStore from 'rate-limit-redis';
 import { Redis } from 'ioredis';
@@ -22,7 +22,7 @@ export interface GatewayService {
   close: () => Promise<void>;
 }
 
-function limiterResponse(_req: unknown, res: import('express').Response): void {
+function limiterResponse(_req: unknown, res: Response): void {
   res.status(429).json({
     error: {
       code: ErrorCode.RATE_LIMITED,
@@ -37,7 +37,10 @@ export async function buildGatewayService(
   overrides: { env?: BaseEnv & GatewayEnv; logger?: Logger } = {},
 ): Promise<GatewayService> {
   const loaded = overrides.env
-    ? { env: overrides.env, corsOrigins: overrides.env.CORS_ORIGINS.split(',').map((v) => v.trim()) }
+    ? {
+        env: overrides.env,
+        corsOrigins: overrides.env.CORS_ORIGINS.split(',').map((v) => v.trim()),
+      }
     : loadConfig('gateway', gatewayEnvSchema);
   const env = loaded.env as BaseEnv & GatewayEnv;
   const logger =

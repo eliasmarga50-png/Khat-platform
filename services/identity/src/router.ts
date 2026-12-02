@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Router, type Request, type Response } from 'express';
+import { Router } from 'express';
 import cookieParser from 'cookie-parser';
 import mongoose, { type ClientSession } from 'mongoose';
 import { z } from 'zod';
@@ -154,45 +154,49 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       const passwordHash = await hashPassword(body.password);
       let created: UserDocument | null = null;
       try {
-        await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-          const [user] = await runtime.db.models.User.create(
-            [
+        await withTransaction(
+          runtime.db.connection,
+          runtime.db.transactionsEnabled,
+          async (session) => {
+            const [user] = await runtime.db.models.User.create(
+              [
+                {
+                  email: body.email,
+                  passwordHash,
+                  fullName: body.fullName,
+                  phone: body.phone ?? null,
+                  role: body.role,
+                  status: 'ACTIVE',
+                  stationIds: [],
+                  exporterVerificationStatus: 'NOT_SUBMITTED',
+                  passwordChangedAt: new Date(),
+                },
+              ],
+              sessionOptions(session),
+            );
+            created = user as UserDocument;
+            if (!created) throw AppError.internal('User creation failed');
+            const event = identityEvent(
+              'identity.user.registered',
+              'User',
+              created._id.toString(),
+              { userId: created._id.toString(), role: created.role },
+              req.header('x-correlation-id') ?? 'registration',
+            );
+            await enqueueOutboxEvent(runtime.db.outbox, event, session);
+            await audit(
+              runtime,
               {
-                email: body.email,
-                passwordHash,
-                fullName: body.fullName,
-                phone: body.phone ?? null,
-                role: body.role,
-                status: 'ACTIVE',
-                stationIds: [],
-                exporterVerificationStatus: 'NOT_SUBMITTED',
-                passwordChangedAt: new Date(),
+                actorId: created._id.toString(),
+                action: 'USER_REGISTERED',
+                resourceType: 'User',
+                resourceId: created._id.toString(),
+                after: { role: created.role, email: created.email },
               },
-            ],
-            sessionOptions(session),
-          );
-          created = user as UserDocument;
-          if (!created) throw AppError.internal('User creation failed');
-          const event = identityEvent(
-            'identity.user.registered',
-            'User',
-            created._id.toString(),
-            { userId: created._id.toString(), role: created.role },
-            req.header('x-correlation-id') ?? 'registration',
-          );
-          await enqueueOutboxEvent(runtime.db.outbox, event, session);
-          await audit(
-            runtime,
-            {
-              actorId: created._id.toString(),
-              action: 'USER_REGISTERED',
-              resourceType: 'User',
-              resourceId: created._id.toString(),
-              after: { role: created.role, email: created.email },
-            },
-            session,
-          );
-        });
+              session,
+            );
+          },
+        );
       } catch (error) {
         if ((error as { code?: number }).code === 11000) {
           throw AppError.conflict('An account with this email already exists');
@@ -212,7 +216,9 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
     validate({ body: signInSchema }),
     asyncHandler(async (req, res) => {
       const body = validatedBody(req, signInSchema);
-      const user = await runtime.db.models.User.findOne({ email: body.email }).select('+passwordHash');
+      const user = await runtime.db.models.User.findOne({ email: body.email }).select(
+        '+passwordHash',
+      );
       if (!user) {
         await verifyPassword(body.password, await dummyHashPromise);
         throw AppError.unauthenticated('Invalid email or password');
@@ -267,7 +273,10 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
         runtime.logger.warn({ userId: session.userId.toString() }, 'refresh token reuse detected');
         throw AppError.unauthenticated('Refresh session is invalid');
       }
-      if (session.expiresAt.getTime() <= Date.now() || session.familyExpiresAt.getTime() <= Date.now()) {
+      if (
+        session.expiresAt.getTime() <= Date.now() ||
+        session.familyExpiresAt.getTime() <= Date.now()
+      ) {
         clearRefreshCookie(res, runtime);
         throw AppError.unauthenticated('Refresh session has expired');
       }
@@ -348,7 +357,10 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       let devToken: string | undefined;
       if (user) {
         const token = generateOpaqueToken();
-        devToken = runtime.env.NODE_ENV !== 'production' && runtime.env.DEV_RETURN_RESET_TOKEN ? token : undefined;
+        devToken =
+          runtime.env.NODE_ENV !== 'production' && runtime.env.DEV_RETURN_RESET_TOKEN
+            ? token
+            : undefined;
         await runtime.db.models.PasswordReset.deleteMany({ userId: user._id, usedAt: null });
         await runtime.db.models.PasswordReset.create({
           userId: user._id,
@@ -376,7 +388,10 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
               body: { to: user.email, name: user.fullName, resetUrl },
             });
           } catch (error) {
-            runtime.logger.error({ err: error, userId: user._id.toString() }, 'password reset delivery failed');
+            runtime.logger.error(
+              { err: error, userId: user._id.toString() },
+              'password reset delivery failed',
+            );
           }
         } else {
           runtime.logger.warn(
@@ -403,42 +418,46 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       const user = await runtime.db.models.User.findById(record.userId);
       if (!user) throw AppError.badRequest('Reset token is invalid or expired');
       const passwordHash = await hashPassword(body.password);
-      await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-        const consumed = await runtime.db.models.PasswordReset.findOneAndUpdate(
-          { _id: record._id, usedAt: null },
-          { $set: { usedAt: new Date() } },
-          { new: true, ...(session ? { session } : {}) },
-        );
-        if (!consumed) throw AppError.badRequest('Reset token is invalid or expired');
-        await runtime.db.models.User.updateOne(
-          { _id: user._id },
-          {
-            $set: {
-              passwordHash,
-              passwordChangedAt: new Date(),
-              failedLoginAttempts: 0,
-              lockedUntil: null,
+      await withTransaction(
+        runtime.db.connection,
+        runtime.db.transactionsEnabled,
+        async (session) => {
+          const consumed = await runtime.db.models.PasswordReset.findOneAndUpdate(
+            { _id: record._id, usedAt: null },
+            { $set: { usedAt: new Date() } },
+            { new: true, ...(session ? { session } : {}) },
+          );
+          if (!consumed) throw AppError.badRequest('Reset token is invalid or expired');
+          await runtime.db.models.User.updateOne(
+            { _id: user._id },
+            {
+              $set: {
+                passwordHash,
+                passwordChangedAt: new Date(),
+                failedLoginAttempts: 0,
+                lockedUntil: null,
+              },
+              $inc: { tokenVersion: 1 },
             },
-            $inc: { tokenVersion: 1 },
-          },
-          session ? { session } : {},
-        );
-        await runtime.db.models.RefreshSession.updateMany(
-          { userId: user._id, revokedAt: null },
-          { $set: { revokedAt: new Date() } },
-          session ? { session } : {},
-        );
-        await audit(
-          runtime,
-          {
-            actorId: user._id.toString(),
-            action: 'PASSWORD_RESET_COMPLETED',
-            resourceType: 'User',
-            resourceId: user._id.toString(),
-          },
-          session,
-        );
-      });
+            session ? { session } : {},
+          );
+          await runtime.db.models.RefreshSession.updateMany(
+            { userId: user._id, revokedAt: null },
+            { $set: { revokedAt: new Date() } },
+            session ? { session } : {},
+          );
+          await audit(
+            runtime,
+            {
+              actorId: user._id.toString(),
+              action: 'PASSWORD_RESET_COMPLETED',
+              resourceType: 'User',
+              resourceId: user._id.toString(),
+            },
+            session,
+          );
+        },
+      );
       clearRefreshCookie(res, runtime);
       res.status(200).json({ reset: true });
     }),
@@ -557,7 +576,9 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
     `/api/v1${Routes.stations.list}`,
     auth,
     asyncHandler(async (_req, res) => {
-      const stations = await runtime.db.models.Station.find({ isActive: true }).sort({ name: 1 }).lean();
+      const stations = await runtime.db.models.Station.find({ isActive: true })
+        .sort({ name: 1 })
+        .lean();
       res.json({ items: stations.map((station) => stationView(station as never)) });
     }),
   );
@@ -635,7 +656,9 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
           .lean(),
         runtime.db.models.User.countDocuments(filter),
       ]);
-      const stationIds = [...new Set(users.flatMap((user) => user.stationIds.map((id) => id.toString())))];
+      const stationIds = [
+        ...new Set(users.flatMap((user) => user.stationIds.map((id) => id.toString()))),
+      ];
       const stations = await runtime.db.models.Station.find({ _id: { $in: stationIds } }).lean();
       const byId = new Map(stations.map((station) => [station._id.toString(), station]));
       res.json({
@@ -644,7 +667,9 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
             { ...user, _id: user._id } as unknown as UserDocument,
             user.stationIds
               .map((id) => byId.get(id.toString()))
-              .filter((station): station is NonNullable<typeof station> => Boolean(station)) as never[],
+              .filter((station): station is NonNullable<typeof station> =>
+                Boolean(station),
+              ) as never[],
           ),
         ),
         ...pageMeta(query, total),
@@ -669,47 +694,51 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       const passwordHash = await hashPassword(body.password);
       let created: UserDocument | null = null;
       try {
-        await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-          const [user] = await runtime.db.models.User.create(
-            [
+        await withTransaction(
+          runtime.db.connection,
+          runtime.db.transactionsEnabled,
+          async (session) => {
+            const [user] = await runtime.db.models.User.create(
+              [
+                {
+                  email: body.email,
+                  passwordHash,
+                  fullName: body.fullName,
+                  phone: body.phone ?? null,
+                  role: 'FARMER_REP',
+                  status: 'ACTIVE',
+                  stationIds: body.stationIds,
+                  passwordChangedAt: new Date(),
+                },
+              ],
+              sessionOptions(session),
+            );
+            created = user as UserDocument;
+            if (!created) throw AppError.internal();
+            await audit(
+              runtime,
               {
-                email: body.email,
-                passwordHash,
-                fullName: body.fullName,
-                phone: body.phone ?? null,
-                role: 'FARMER_REP',
-                status: 'ACTIVE',
-                stationIds: body.stationIds,
-                passwordChangedAt: new Date(),
+                actorId: req.auth!.sub,
+                action: 'REPRESENTATIVE_CREATED',
+                resourceType: 'User',
+                resourceId: created._id.toString(),
+                after: { email: created.email, stationIds: body.stationIds },
               },
-            ],
-            sessionOptions(session),
-          );
-          created = user as UserDocument;
-          if (!created) throw AppError.internal();
-          await audit(
-            runtime,
-            {
-              actorId: req.auth!.sub,
-              action: 'REPRESENTATIVE_CREATED',
-              resourceType: 'User',
-              resourceId: created._id.toString(),
-              after: { email: created.email, stationIds: body.stationIds },
-            },
-            session,
-          );
-          await enqueueOutboxEvent(
-            runtime.db.outbox,
-            identityEvent(
-              'identity.user.registered',
-              'User',
-              created._id.toString(),
-              { userId: created._id.toString(), role: 'FARMER_REP' },
-              req.header('x-correlation-id') ?? 'admin-create-rep',
-            ),
-            session,
-          );
-        });
+              session,
+            );
+            await enqueueOutboxEvent(
+              runtime.db.outbox,
+              identityEvent(
+                'identity.user.registered',
+                'User',
+                created._id.toString(),
+                { userId: created._id.toString(), role: 'FARMER_REP' },
+                req.header('x-correlation-id') ?? 'admin-create-rep',
+              ),
+              session,
+            );
+          },
+        );
       } catch (error) {
         if ((error as { code?: number }).code === 11000) {
           throw AppError.conflict('An account with this email already exists');
@@ -735,8 +764,12 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
         throw AppError.conflict('Administrators cannot change their own account status');
       }
       if (target.role === 'ADMIN' && target.status === 'ACTIVE' && body.status !== 'ACTIVE') {
-        const activeAdmins = await runtime.db.models.User.countDocuments({ role: 'ADMIN', status: 'ACTIVE' });
-        if (activeAdmins <= 1) throw AppError.conflict('Cannot suspend the last active administrator');
+        const activeAdmins = await runtime.db.models.User.countDocuments({
+          role: 'ADMIN',
+          status: 'ACTIVE',
+        });
+        if (activeAdmins <= 1)
+          throw AppError.conflict('Cannot suspend the last active administrator');
       }
       const before = { status: target.status };
       target.status = body.status;
@@ -786,7 +819,8 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       const body = validatedBody(req, stationAssignmentSchema);
       const target = await runtime.db.models.User.findById(req.params.id);
       if (!target) throw AppError.notFound('User not found');
-      if (target.role !== 'FARMER_REP') throw AppError.badRequest('Only farmer representatives have station assignments');
+      if (target.role !== 'FARMER_REP')
+        throw AppError.badRequest('Only farmer representatives have station assignments');
       const stations = await runtime.db.models.Station.find({
         _id: { $in: body.stationIds },
         isActive: true,
@@ -823,7 +857,8 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
     asyncHandler(async (req, res) => {
       const body = validatedBody(req, licenseSubmitSchema);
       const expiresAt = new Date(body.expiresAt);
-      if (expiresAt.getTime() <= Date.now()) throw AppError.badRequest('License is already expired');
+      if (expiresAt.getTime() <= Date.now())
+        throw AppError.badRequest('License is already expired');
       const active = await runtime.db.models.License.findOne({
         exporterId: req.auth!.sub,
         status: 'APPROVED',
@@ -832,56 +867,62 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       if (active) throw AppError.conflict('An active approved license already exists');
       let license: ExporterLicenseDocument | null = null;
       try {
-        await withTransaction(runtime.db.connection, runtime.db.transactionsEnabled, async (session) => {
-          license = (await runtime.db.models.License.create(
-            [
+        await withTransaction(
+          runtime.db.connection,
+          runtime.db.transactionsEnabled,
+          async (session) => {
+            license = (
+              await runtime.db.models.License.create(
+                [
+                  {
+                    exporterId: req.auth!.sub,
+                    licenseNumber: body.licenseNumber,
+                    issuingAuthority: body.issuingAuthority,
+                    expiresAt,
+                    documentKeys: body.documentKeys,
+                    notes: body.notes ?? null,
+                    status: 'PENDING',
+                    submittedAt: new Date(),
+                  },
+                ],
+                sessionOptions(session),
+              )
+            )[0] as ExporterLicenseDocument;
+            if (!license) throw AppError.internal();
+            await runtime.db.models.User.updateOne(
+              { _id: req.auth!.sub },
+              { $set: { exporterVerificationStatus: 'PENDING', exporterLicenseExpiresAt: null } },
+              session ? { session } : {},
+            );
+            await audit(
+              runtime,
               {
-                exporterId: req.auth!.sub,
-                licenseNumber: body.licenseNumber,
-                issuingAuthority: body.issuingAuthority,
-                expiresAt,
-                documentKeys: body.documentKeys,
-                notes: body.notes ?? null,
-                status: 'PENDING',
-                submittedAt: new Date(),
+                actorId: req.auth!.sub,
+                action: 'EXPORTER_LICENSE_SUBMITTED',
+                resourceType: 'ExporterLicense',
+                resourceId: license._id.toString(),
+                after: { licenseNumber: license.licenseNumber, expiresAt },
               },
-            ],
-            sessionOptions(session),
-          ))[0] as ExporterLicenseDocument;
-          if (!license) throw AppError.internal();
-          await runtime.db.models.User.updateOne(
-            { _id: req.auth!.sub },
-            { $set: { exporterVerificationStatus: 'PENDING', exporterLicenseExpiresAt: null } },
-            session ? { session } : {},
-          );
-          await audit(
-            runtime,
-            {
-              actorId: req.auth!.sub,
-              action: 'EXPORTER_LICENSE_SUBMITTED',
-              resourceType: 'ExporterLicense',
-              resourceId: license._id.toString(),
-              after: { licenseNumber: license.licenseNumber, expiresAt },
-            },
-            session,
-          );
-          await enqueueOutboxEvent(
-            runtime.db.outbox,
-            identityEvent(
-              'identity.exporter_license.submitted',
-              'ExporterLicense',
-              license._id.toString(),
-              {
-                licenseId: license._id.toString(),
-                exporterId: req.auth!.sub,
-                licenseNumber: license.licenseNumber,
-                expiresAt: expiresAt.toISOString(),
-              },
-              req.header('x-correlation-id') ?? 'license-submit',
-            ),
-            session,
-          );
-        });
+              session,
+            );
+            await enqueueOutboxEvent(
+              runtime.db.outbox,
+              identityEvent(
+                'identity.exporter_license.submitted',
+                'ExporterLicense',
+                license._id.toString(),
+                {
+                  licenseId: license._id.toString(),
+                  exporterId: req.auth!.sub,
+                  licenseNumber: license.licenseNumber,
+                  expiresAt: expiresAt.toISOString(),
+                },
+                req.header('x-correlation-id') ?? 'license-submit',
+              ),
+              session,
+            );
+          },
+        );
       } catch (error) {
         if ((error as { code?: number }).code === 11000) {
           throw AppError.conflict('This license number has already been submitted');
@@ -944,7 +985,8 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
       const body = validatedBody(req, licenseReviewSchema);
       const license = await runtime.db.models.License.findById(req.params.id);
       if (!license) throw AppError.notFound('License submission not found');
-      if (license.status !== 'PENDING') throw AppError.conflict('License has already been reviewed');
+      if (license.status !== 'PENDING')
+        throw AppError.conflict('License has already been reviewed');
       if (body.decision === 'APPROVED' && license.expiresAt.getTime() <= Date.now()) {
         throw AppError.badRequest('Cannot approve an expired license');
       }
@@ -1008,14 +1050,14 @@ export function createIdentityRouter(deps: IdentityRouterDeps): Router {
               .sort({ expiresAt: -1 })
               .lean()
           : null;
-      const verification = effectiveVerificationStatus(
-        {
-          role: user.role,
-          exporterVerificationStatus: user.exporterVerificationStatus,
-          exporterLicenseExpiresAt: user.exporterLicenseExpiresAt,
-        },
-      );
-      const stations = await runtime.db.models.Station.find({ _id: { $in: user.stationIds } }).lean();
+      const verification = effectiveVerificationStatus({
+        role: user.role,
+        exporterVerificationStatus: user.exporterVerificationStatus,
+        exporterLicenseExpiresAt: user.exporterLicenseExpiresAt,
+      });
+      const stations = await runtime.db.models.Station.find({
+        _id: { $in: user.stationIds },
+      }).lean();
       res.json({
         userId: user._id.toString(),
         role: user.role,
