@@ -337,7 +337,10 @@ export const domainEventSchema = z.object({
 });
 export type UnknownDomainEvent = z.infer<typeof domainEventSchema>;
 
-export function parseEventData<K extends EventType>(event: { type: K; data: unknown }): EventPayloads[K] {
+export function parseEventData<K extends EventType>(event: {
+  type: K;
+  data: unknown;
+}): EventPayloads[K] {
   const schema = eventPayloadSchemas[event.type];
   return schema.parse(event.data) as EventPayloads[K];
 }
