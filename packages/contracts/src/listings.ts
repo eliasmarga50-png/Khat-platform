@@ -27,6 +27,8 @@ export const SupplyStatus = {
   ACTIVE: 'ACTIVE',
   PARTIALLY_RESERVED: 'PARTIALLY_RESERVED',
   SOLD_OUT: 'SOLD_OUT',
+  SUSPENDED: 'SUSPENDED',
+  CLOSED: 'CLOSED',
   WITHDRAWN: 'WITHDRAWN',
   EXPIRED: 'EXPIRED',
 } as const;
@@ -36,6 +38,8 @@ export const supplyStatusSchema = z.enum([
   'ACTIVE',
   'PARTIALLY_RESERVED',
   'SOLD_OUT',
+  'SUSPENDED',
+  'CLOSED',
   'WITHDRAWN',
   'EXPIRED',
 ]);
@@ -45,6 +49,8 @@ export const OfferStatus = {
   ACTIVE: 'ACTIVE',
   PARTIALLY_RESERVED: 'PARTIALLY_RESERVED',
   SOLD_OUT: 'SOLD_OUT',
+  SUSPENDED: 'SUSPENDED',
+  CLOSED: 'CLOSED',
   WITHDRAWN: 'WITHDRAWN',
   EXPIRED: 'EXPIRED',
 } as const;
@@ -54,6 +60,8 @@ export const offerStatusSchema = z.enum([
   'ACTIVE',
   'PARTIALLY_RESERVED',
   'SOLD_OUT',
+  'SUSPENDED',
+  'CLOSED',
   'WITHDRAWN',
   'EXPIRED',
 ]);
@@ -81,7 +89,10 @@ export const updateSupplySchema = z
     quality: qualityAttributesSchema.optional(),
     notes: z.string().trim().max(2000).nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'At least one field is required');
+  .refine(
+    (v) => Object.values(v).some((val) => val !== undefined),
+    'At least one field is required',
+  );
 
 export const supplyQuerySchema = paginationQuerySchema.extend({
   stationId: objectIdSchema.optional(),
@@ -158,7 +169,10 @@ export const updateOfferSchema = z
     collectionTerms: z.string().trim().max(1000).nullable().optional(),
     deliveryTerms: z.string().trim().max(1000).nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'At least one field is required');
+  .refine(
+    (v) => Object.values(v).some((val) => val !== undefined),
+    'At least one field is required',
+  );
 
 export const offerQuerySchema = paginationQuerySchema.extend({
   status: offerStatusSchema.optional(),
@@ -234,3 +248,15 @@ export const offerPurchaseValidationSchema = z.object({
   exporterId: objectIdSchema,
   quantityGrams: z.number().int().positive(),
 });
+
+export const OfferAllocationViewSchema = z.object({
+  id: objectIdSchema,
+  sourcePurchaseOrderId: objectIdSchema,
+  exporterId: objectIdSchema,
+  totalGrams: z.number().int().min(0),
+  allocatedGrams: z.number().int().min(0),
+  unallocatedGrams: z.number().int().min(0),
+  createdAt: isoDateSchema,
+  updatedAt: isoDateSchema,
+});
+export type OfferAllocationView = z.infer<typeof OfferAllocationViewSchema>;
