@@ -33,8 +33,7 @@ const CORRELATION_PATTERN = /^[a-zA-Z0-9_.:-]{8,128}$/;
 function correlationMiddleware(logger: Logger) {
   return (req: Request, res: express.Response, next: express.NextFunction): void => {
     const supplied = req.header('x-correlation-id');
-    const correlationId =
-      supplied && CORRELATION_PATTERN.test(supplied) ? supplied : randomUUID();
+    const correlationId = supplied && CORRELATION_PATTERN.test(supplied) ? supplied : randomUUID();
     res.setHeader('x-correlation-id', correlationId);
     const context = { correlationId, serviceName: logger.bindings().service as string };
     requestContext.run(context, () => next());
@@ -45,7 +44,10 @@ function requestSizeGuard(maxBytes: number) {
   return (req: Request, _res: express.Response, next: express.NextFunction): void => {
     const length = Number(req.header('content-length') ?? 0);
     if (Number.isFinite(length) && length > maxBytes) {
-      const error = new Error('Request payload too large') as Error & { status: number; type: string };
+      const error = new Error('Request payload too large') as Error & {
+        status: number;
+        type: string;
+      };
       error.status = 413;
       error.type = 'entity.too.large';
       return next(error);
@@ -59,7 +61,15 @@ function metricsRoute(metrics: ServiceMetrics, token?: string) {
     if (token) {
       const authorization = req.header('authorization');
       if (authorization !== `Bearer ${token}`) {
-        res.status(401).json({ error: { code: 'UNAUTHENTICATED', message: 'Metrics token required', correlationId: 'metrics' } });
+        res
+          .status(401)
+          .json({
+            error: {
+              code: 'UNAUTHENTICATED',
+              message: 'Metrics token required',
+              correlationId: 'metrics',
+            },
+          });
         return;
       }
     }
@@ -144,7 +154,9 @@ export function createServiceApp(options: AppOptions): { app: Express; metrics: 
   app.use(metricsMiddleware(metrics));
 
   app.get('/health/live', (_req, res) => {
-    res.status(200).json({ status: 'ok', service: env.SERVICE_NAME, uptimeSeconds: process.uptime() });
+    res
+      .status(200)
+      .json({ status: 'ok', service: env.SERVICE_NAME, uptimeSeconds: process.uptime() });
   });
   app.get('/health/ready', healthRoute(env.SERVICE_NAME, options.readiness ?? []));
   app.get('/health', healthRoute(env.SERVICE_NAME, options.readiness ?? []));
@@ -153,10 +165,18 @@ export function createServiceApp(options: AppOptions): { app: Express; metrics: 
   if (options.rawBodyMatcher) {
     app.use((req, res, next) => {
       if (!options.rawBodyMatcher!(req.path)) return next();
-      express.raw({ type: ['application/json', 'application/*+json'], limit: options.maxJsonBytes ?? 1_000_000 })(req, res, next);
+      express.raw({
+        type: ['application/json', 'application/*+json'],
+        limit: options.maxJsonBytes ?? 1_000_000,
+      })(req, res, next);
     });
   }
-  app.use(express.json({ limit: options.maxJsonBytes ?? 1_000_000, type: ['application/json', 'application/*+json'] }));
+  app.use(
+    express.json({
+      limit: options.maxJsonBytes ?? 1_000_000,
+      type: ['application/json', 'application/*+json'],
+    }),
+  );
   app.use(express.urlencoded({ extended: false, limit: options.maxJsonBytes ?? 1_000_000 }));
 
   app.use(routes);
@@ -175,7 +195,11 @@ export function createServiceApp(options: AppOptions): { app: Express; metrics: 
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             service: env.SERVICE_NAME,
-            error: { name: error.name, message: error.message, stack: env.NODE_ENV === 'development' ? error.stack : undefined },
+            error: {
+              name: error.name,
+              message: error.message,
+              stack: env.NODE_ENV === 'development' ? error.stack : undefined,
+            },
             ...meta,
           }),
           signal: controller.signal,

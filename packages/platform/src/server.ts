@@ -13,7 +13,10 @@ export interface StartServerOptions {
 
 export async function startHttpServer(options: StartServerOptions): Promise<Server> {
   const server = options.app.listen(options.port, () => {
-    options.logger.info({ port: options.port, service: options.serviceName }, 'HTTP server listening');
+    options.logger.info(
+      { port: options.port, service: options.serviceName },
+      'HTTP server listening',
+    );
   });
   server.requestTimeout = options.requestTimeoutMs ?? 30_000;
   server.headersTimeout = 35_000;
