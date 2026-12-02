@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import type { Connection } from 'mongoose';
 import type { Logger } from 'pino';
 import {
+  AppError,
+  ErrorCode,
   generateOpaqueToken,
   hashIp,
   hashOpaqueToken,
@@ -126,4 +128,69 @@ export async function revokeFamily(runtime: AuthRuntime, familyId: string): Prom
     { familyId, revokedAt: null },
     { $set: { revokedAt: new Date() } },
   );
+}
+
+export async function revokeSessionById(
+  runtime: AuthRuntime,
+  sessionId: string,
+  userId: string,
+): Promise<boolean> {
+  const updated = await runtime.models.RefreshSession.findOneAndUpdate(
+    { _id: sessionId, userId, revokedAt: null },
+    { $set: { revokedAt: new Date() } },
+    { new: true },
+  );
+  return Boolean(updated);
+}
+
+export async function recordFailedLogin(
+  runtime: AuthRuntime,
+  userId: string,
+): Promise<{ attempts: number; locked: boolean }> {
+  const updated = await runtime.models.User.findOneAndUpdate(
+    { _id: userId },
+    { $inc: { failedLoginAttempts: 1 } },
+    { new: true },
+  );
+  const attempts = updated?.failedLoginAttempts ?? 1;
+  const locked = attempts >= runtime.env.MAX_LOGIN_ATTEMPTS;
+  if (locked) {
+    await runtime.models.User.updateOne(
+      { _id: userId },
+      { $set: { lockedUntil: new Date(Date.now() + runtime.env.LOGIN_LOCK_MINUTES * 60_000) } },
+    );
+  }
+  return { attempts, locked };
+}
+
+export function requireActiveUser(runtime: AuthRuntime) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    void (async () => {
+      if (!req.auth) throw AppError.unauthenticated();
+      const user = await runtime.models.User.findById(req.auth.sub)
+        .select('status tokenVersion')
+        .lean();
+      if (!user) throw AppError.unauthenticated('Session is no longer valid');
+      if (user.status !== 'ACTIVE') {
+        throw new AppError(403, ErrorCode.FORBIDDEN, 'Account is not active');
+      }
+      if (user.tokenVersion !== req.auth.tokenVersion) {
+        throw AppError.unauthenticated('Session has been invalidated');
+      }
+      if (req.auth.sid) {
+        const session = await runtime.models.RefreshSession.findOne({
+          _id: req.auth.sid,
+          userId: req.auth.sub,
+          revokedAt: null,
+          expiresAt: { $gt: new Date() },
+        })
+          .select('_id')
+          .lean();
+        if (!session) {
+          throw AppError.unauthenticated('Session has been revoked');
+        }
+      }
+      next();
+    })().catch(next);
+  };
 }
