@@ -139,6 +139,17 @@ export function createOrderRouter(runtime: TradingRuntime): Router {
         { new: true },
       );
       if (!updated) throw AppError.conflict('Order changed; reload and retry');
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'ORDER_READY_FOR_HANDOVER',
+          resourceType: 'Order',
+          resourceId: updated._id.toString(),
+          after: { status: 'READY_FOR_HANDOVER', handoverLocation: body.handoverLocation ?? null },
+        },
+        null,
+      );
       await enqueueOutboxEvent(
         runtime.db.outbox,
         tradingEvent(
@@ -265,6 +276,19 @@ export function createOrderRouter(runtime: TradingRuntime): Router {
         { new: true },
       );
       if (!updated) throw AppError.conflict('Order changed; reload and retry');
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'ORDER_CANCELLED',
+          resourceType: 'Order',
+          resourceId: updated._id.toString(),
+          before: { status: order.status },
+          after: { status: 'CANCELLED' },
+          reason: body.reason ?? null,
+        },
+        null,
+      );
       await enqueueOutboxEvent(
         runtime.db.outbox,
         tradingEvent(
@@ -346,6 +370,136 @@ export function createOrderRouter(runtime: TradingRuntime): Router {
         );
       }
       res.status(201).json({ payment: intent });
+    }),
+  );
+
+  router.post(
+    '/internal/orders/:id/payment-status',
+    requireInternal(),
+    validate({
+      params: idParams,
+      body: z.object({
+        paymentStatus: z.enum(['PROCESSING', 'PAID', 'FAILED', 'REFUNDED']),
+        paymentIntentId: z.string().min(1).optional(),
+        reason: z.string().trim().max(500).optional(),
+      }),
+    }),
+    asyncHandler(async (req, res) => {
+      const body = req.validated.body as {
+        paymentStatus: 'PROCESSING' | 'PAID' | 'FAILED' | 'REFUNDED';
+        paymentIntentId?: string;
+        reason?: string;
+      };
+      const order = await runtime.db.models.Order.findById(req.params.id);
+      if (!order) throw AppError.notFound('Order not found');
+      if (order.paymentStatus === body.paymentStatus) {
+        return res.json(paymentContext(order));
+      }
+
+      if (body.paymentStatus === 'PAID') {
+        if (order.status !== 'PENDING_PAYMENT') {
+          throw AppError.invalidTransition('Only pending-payment orders can be marked paid');
+        }
+        const entry = appendOrderHistory(order, {
+          from: order.status,
+          to: 'CONFIRMED',
+          actorId: null,
+          reason: body.reason ?? 'Payment confirmed',
+        });
+        const updated = await runtime.db.models.Order.findOneAndUpdate(
+          { _id: order._id, status: 'PENDING_PAYMENT', lastHash: order.lastHash },
+          {
+            $set: {
+              status: 'CONFIRMED',
+              paymentStatus: 'PAID',
+              ...(body.paymentIntentId ? { paymentIntentId: body.paymentIntentId } : {}),
+              lastHash: entry.hash,
+            },
+            $push: { statusHistory: entry },
+          },
+          { new: true },
+        );
+        if (!updated) throw AppError.conflict('Order changed; retry');
+        await audit(
+          runtime,
+          {
+            actorId: null,
+            actorType: 'SERVICE',
+            action: 'ORDER_PAYMENT_CONFIRMED',
+            resourceType: 'Order',
+            resourceId: updated._id.toString(),
+            before: { status: 'PENDING_PAYMENT', paymentStatus: order.paymentStatus },
+            after: { status: 'CONFIRMED', paymentStatus: 'PAID' },
+          },
+          null,
+        );
+        await enqueueOutboxEvent(
+          runtime.db.outbox,
+          tradingEvent(
+            'trading.order.status_changed',
+            'Order',
+            updated._id.toString(),
+            {
+              orderId: updated._id.toString(),
+              reference: updated.reference,
+              type: updated.type,
+              sellerId: updated.sellerId.toString(),
+              buyerId: updated.buyerId.toString(),
+              from: 'PENDING_PAYMENT',
+              to: 'CONFIRMED',
+              actorId: null,
+              paymentStatus: 'PAID',
+            },
+            req.internal?.correlationId ?? 'payment-confirmed',
+          ),
+        );
+        return res.json(paymentContext(updated));
+      }
+
+      if (body.paymentStatus === 'REFUNDED') {
+        if (order.status === 'COMPLETED') {
+          throw AppError.conflict('Completed orders cannot be cancelled via refund');
+        }
+        if (order.reservationId && order.status !== 'CANCELLED') {
+          await releaseReservation(runtime, order.reservationId, body.reason ?? 'payment refunded');
+        }
+        const entry =
+          order.status === 'CANCELLED'
+            ? null
+            : appendOrderHistory(order, {
+                from: order.status,
+                to: 'CANCELLED',
+                actorId: null,
+                reason: body.reason ?? 'Payment refunded',
+              });
+        const updated = await runtime.db.models.Order.findOneAndUpdate(
+          { _id: order._id, lastHash: order.lastHash },
+          {
+            $set: {
+              status: 'CANCELLED',
+              paymentStatus: 'REFUNDED',
+              ...(entry ? { lastHash: entry.hash } : {}),
+            },
+            ...(entry ? { $push: { statusHistory: entry } } : {}),
+          },
+          { new: true },
+        );
+        if (!updated) throw AppError.conflict('Order changed; retry');
+        return res.json(paymentContext(updated));
+      }
+
+      const updated = await runtime.db.models.Order.findByIdAndUpdate(
+        order._id,
+        {
+          $set: {
+            paymentStatus: body.paymentStatus,
+            ...(body.paymentIntentId ? { paymentIntentId: body.paymentIntentId } : {}),
+          },
+        },
+        { new: true },
+      );
+      if (!updated) throw AppError.notFound('Order not found');
+      res.json(paymentContext(updated));
     }),
   );
 
