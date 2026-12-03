@@ -97,6 +97,7 @@ export const Routes = {
     read: (id: string) => `/notifications/${id}/read`,
     readAll: '/notifications/read-all',
     preferences: '/notifications/preferences',
+    deliveries: (id: string) => `/notifications/${id}/deliveries`,
   },
 } as const;
 
