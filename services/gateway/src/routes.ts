@@ -644,6 +644,12 @@ const routes: RouteDefinition[] = [
     body: updateNotificationPreferencesSchema,
     limiter: 'write',
   }),
+  route({
+    method: 'get',
+    path: `/api/v1${Routes.notifications.deliveries(':id')}`,
+    service: 'notifications',
+    params: idParams,
+  }),
 
   // Public, immutable media read
   route({ method: 'get', path: '/api/v1/media/:key', service: 'listings', public: true }),
