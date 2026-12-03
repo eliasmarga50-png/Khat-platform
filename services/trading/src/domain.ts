@@ -130,6 +130,75 @@ export function stageFor(type: 'PURCHASE' | 'SALE'): TransactionStage {
   return type === 'PURCHASE' ? 'FARMER_TO_EXPORTER' : 'EXPORTER_TO_BUYER';
 }
 
+export function proposerRoleFor(
+  negotiation: Pick<NegotiationDocument, 'stage' | 'sellerId'>,
+  actorId: string,
+): Role {
+  const isSeller = negotiation.sellerId.toString() === actorId;
+  if (negotiation.stage === 'FARMER_TO_EXPORTER') {
+    return isSeller ? 'FARMER_REP' : 'EXPORTER';
+  }
+  return isSeller ? 'EXPORTER' : 'BUYER';
+}
+
+const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  PENDING_PAYMENT: ['CONFIRMED', 'CANCELLED'],
+  CONFIRMED: ['READY_FOR_HANDOVER', 'CANCELLED'],
+  READY_FOR_HANDOVER: ['COMPLETED'],
+  COMPLETED: [],
+  CANCELLED: ['REFUNDED' as never].filter(() => false),
+};
+
+export function canTransitionOrderStatus(from: OrderStatus, to: OrderStatus): boolean {
+  return ORDER_TRANSITIONS[from].includes(to);
+}
+
+export function verifyNegotiationHistoryChain(
+  entries: NegotiationHistoryDocument[],
+  genesis = GENESIS_HASH,
+): boolean {
+  let previous = genesis;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.sequence !== i + 1 || entry.previousHash !== previous) return false;
+    const body = {
+      sequence: entry.sequence,
+      action: entry.action,
+      actorId: entry.actorId ? entry.actorId.toString() : null,
+      actorRole: entry.actorRole,
+      termsVersion: entry.termsVersion,
+      terms: entry.terms,
+      message: entry.message,
+      occurredAt: entry.occurredAt,
+    };
+    if (sha256(`${previous}\n${canonicalJson(body)}`) !== entry.hash) return false;
+    previous = entry.hash;
+  }
+  return true;
+}
+
+export function verifyOrderHistoryChain(
+  entries: OrderHistoryDocument[],
+  genesis = GENESIS_HASH,
+): boolean {
+  let previous = genesis;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.sequence !== i + 1 || entry.previousHash !== previous) return false;
+    const body = {
+      sequence: entry.sequence,
+      from: entry.from,
+      to: entry.to,
+      actorId: entry.actorId ? entry.actorId.toString() : null,
+      reason: entry.reason,
+      occurredAt: entry.occurredAt,
+    };
+    if (sha256(`${previous}\n${canonicalJson(body)}`) !== entry.hash) return false;
+    previous = entry.hash;
+  }
+  return true;
+}
+
 export function allowedNegotiationActions(
   negotiation: NegotiationDocument,
   userId: string,
