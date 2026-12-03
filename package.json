@@ -14,10 +14,10 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run build -w @khat/identity && npm run build -w @khat/listings && npm run build -w @khat/trading && npm run build -w @khat/gateway",
+    "build": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run build -w @khat/identity && npm run build -w @khat/listings && npm run build -w @khat/trading && npm run build -w @khat/payments && npm run build -w @khat/gateway",
     "dev": "npm run dev -w @khat/gateway",
     "start": "npm run start -w @khat/gateway",
-    "typecheck": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run typecheck -w @khat/identity && npm run typecheck -w @khat/listings && npm run typecheck -w @khat/trading && npm run typecheck -w @khat/gateway",
+    "typecheck": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run typecheck -w @khat/identity && npm run typecheck -w @khat/listings && npm run typecheck -w @khat/trading && npm run typecheck -w @khat/payments && npm run typecheck -w @khat/gateway",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit packages services --exclude '**/*.integration.test.ts'",
     "test:integration": "vitest run tests/integration",
@@ -35,6 +35,8 @@
     "start:listings": "npm run start -w @khat/listings",
     "dev:trading": "npm run dev -w @khat/trading",
     "start:trading": "npm run start -w @khat/trading",
+    "dev:payments": "npm run dev -w @khat/payments",
+    "start:payments": "npm run start -w @khat/payments",
     "dev:gateway": "npm run dev -w @khat/gateway",
     "start:gateway": "npm run start -w @khat/gateway"
   },
