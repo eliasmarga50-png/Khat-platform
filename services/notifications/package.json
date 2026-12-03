@@ -1,0 +1,22 @@
+{
+    "name": "@khat/notifications",
+    "version": "0.1.0",
+    "private": true,
+    "type": "module",
+    "main": "./dist/server.js",
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "dev": "tsx watch src/server.ts",
+        "start": "node dist/server.js",
+        "typecheck": "tsc -p tsconfig.json --noEmit"
+    },
+    "dependencies": {
+        "@khat/contracts": "*",
+        "@khat/platform": "*",
+        "bullmq": "^5.58.0",
+        "express": "^5.1.0",
+        "ioredis": "^5.7.0",
+        "mongoose": "^8.18.0",
+        "zod": "^3.25.76"
+    }
+}
