@@ -32,6 +32,7 @@ import {
   calculateAmountMinor,
   orderReference,
   paymentPolicyFor,
+  proposerRoleFor,
 } from './domain.js';
 import { tradingEvent } from './events.js';
 import {
@@ -72,14 +73,15 @@ async function validateTermsForResource(
     terms: TradeTerms;
     actorId: string;
   },
-): Promise<{ sellerId: string; buyerId: string }> {
+): Promise<{ sellerId: string; buyerId: string; resourceExpiresAt: Date }> {
   if (input.stage === 'FARMER_TO_EXPORTER') {
     if (!input.listingId) throw AppError.badRequest('Supply listing is required');
     const context = await supplyContext(runtime, input.listingId);
     if (!['ACTIVE', 'PARTIALLY_RESERVED'].includes(context.status)) {
       throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Supply is no longer available');
     }
-    if (new Date(context.expiresAt).getTime() <= Date.now()) {
+    const resourceExpiresAt = new Date(context.expiresAt);
+    if (resourceExpiresAt.getTime() <= Date.now()) {
       throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Supply has expired');
     }
     if (input.terms.quantityGrams > context.remainingGrams) {
@@ -94,14 +96,15 @@ async function validateTermsForResource(
         `Farmer-to-exporter negotiations must use ${runtime.env.LOCAL_TRADE_CURRENCY}`,
       );
     }
-    return { sellerId: context.representativeId, buyerId: input.actorId };
+    return { sellerId: context.representativeId, buyerId: input.actorId, resourceExpiresAt };
   }
   if (!input.offerId) throw AppError.badRequest('Export offer is required');
   const context = await offerContext(runtime, input.offerId);
   if (!['ACTIVE', 'PARTIALLY_RESERVED'].includes(context.status)) {
     throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Offer is no longer available');
   }
-  if (new Date(context.availableUntil).getTime() <= Date.now()) {
+  const resourceExpiresAt = new Date(context.availableUntil);
+  if (resourceExpiresAt.getTime() <= Date.now()) {
     throw new AppError(410, ErrorCode.RESOURCE_EXPIRED, 'Offer has expired');
   }
   if (input.terms.quantityGrams > context.remainingGrams) {
@@ -115,7 +118,7 @@ async function validateTermsForResource(
     throw AppError.badRequest(`Offer is priced in ${context.currency}`);
   }
   await assertVerifiedExporter(runtime, context.exporterId);
-  return { sellerId: context.exporterId, buyerId: input.actorId };
+  return { sellerId: context.exporterId, buyerId: input.actorId, resourceExpiresAt };
 }
 
 export function createNegotiationRouter(runtime: TradingRuntime): Router {
@@ -186,7 +189,12 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
       const counterparty =
         resolution.sellerId === actorId ? resolution.buyerId : resolution.sellerId;
       const now = new Date();
-      const expiresAt = new Date(now.getTime() + runtime.env.NEGOTIATION_TTL_HOURS * 3600 * 1000);
+      const expiresAt = new Date(
+        Math.min(
+          now.getTime() + runtime.env.NEGOTIATION_TTL_HOURS * 3600 * 1000,
+          resolution.resourceExpiresAt.getTime(),
+        ),
+      );
       const seed = { history: [], lastHash: '0'.repeat(64) };
       const createdEntry = appendNegotiationHistory(seed, {
         action: 'NEGOTIATION_CREATED',
@@ -331,6 +339,17 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
         { new: true },
       );
       if (!updated) throw AppError.conflict('Negotiation changed; reload and retry');
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'COUNTER_OFFER_PROPOSED',
+          resourceType: 'Negotiation',
+          resourceId: updated._id.toString(),
+          after: { termsVersion: updated.termsVersion, terms: body.terms },
+        },
+        null,
+      );
       await enqueueOutboxEvent(
         runtime.db.outbox,
         tradingEvent(
@@ -415,12 +434,7 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
       }
 
       const proposerId = negotiation.currentTermsProposedBy.toString();
-      const proposerRole: Role =
-        negotiation.sellerId.toString() === proposerId
-          ? negotiation.stage === 'FARMER_TO_EXPORTER'
-            ? 'FARMER_REP'
-            : 'EXPORTER'
-          : 'BUYER';
+      const proposerRole: Role = proposerRoleFor(negotiation, proposerId);
       const acceptorRole: Role = req.auth!.role;
       const acceptances = [
         {
@@ -648,6 +662,17 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
         { new: true },
       );
       if (!updated) throw AppError.conflict('Negotiation changed; reload and retry');
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'NEGOTIATION_DECLINED',
+          resourceType: 'Negotiation',
+          resourceId: updated._id.toString(),
+          reason: body.reason,
+        },
+        null,
+      );
       await enqueueOutboxEvent(
         runtime.db.outbox,
         tradingEvent(
@@ -697,6 +722,17 @@ export function createNegotiationRouter(runtime: TradingRuntime): Router {
         { new: true },
       );
       if (!updated) throw AppError.conflict('Negotiation changed; reload and retry');
+      await audit(
+        runtime,
+        {
+          actorId: req.auth!.sub,
+          action: 'NEGOTIATION_WITHDRAWN',
+          resourceType: 'Negotiation',
+          resourceId: updated._id.toString(),
+          reason: body.reason,
+        },
+        null,
+      );
       await enqueueOutboxEvent(
         runtime.db.outbox,
         tradingEvent(
