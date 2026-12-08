@@ -14,10 +14,10 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run build -w @khat/identity && npm run build -w @khat/listings && npm run build -w @khat/trading && npm run build -w @khat/payments && npm run build -w @khat/notifications && npm run build -w @khat/gateway",
+    "build": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run build -w @khat/identity && npm run build -w @khat/listings && npm run build -w @khat/trading && npm run build -w @khat/payments && npm run build -w @khat/notifications && npm run build -w @khat/gateway && npm run build -w @khat/web",
     "dev": "npm run dev -w @khat/gateway",
     "start": "npm run start -w @khat/gateway",
-    "typecheck": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run typecheck -w @khat/identity && npm run typecheck -w @khat/listings && npm run typecheck -w @khat/trading && npm run typecheck -w @khat/payments && npm run typecheck -w @khat/notifications && npm run typecheck -w @khat/gateway",
+    "typecheck": "npm run build -w @khat/contracts && npm run build -w @khat/platform && npm run typecheck -w @khat/identity && npm run typecheck -w @khat/listings && npm run typecheck -w @khat/trading && npm run typecheck -w @khat/payments && npm run typecheck -w @khat/notifications && npm run typecheck -w @khat/gateway && npm run typecheck -w @khat/web",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit packages services --exclude '**/*.integration.test.ts'",
     "test:integration": "vitest run tests/integration",
@@ -39,11 +39,14 @@
     "start:payments": "npm run start -w @khat/payments",
     "dev:notifications": "npm run dev -w @khat/notifications",
     "start:notifications": "npm run start -w @khat/notifications",
+    "dev:web": "npm run dev -w @khat/web",
+    "build:web": "npm run build -w @khat/web",
     "dev:gateway": "npm run dev -w @khat/gateway",
     "start:gateway": "npm run start -w @khat/gateway"
   },
   "devDependencies": {
     "@eslint/js": "^9.34.0",
+    "@testing-library/react": "^16.3.3",
     "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.9",
     "@types/cors": "^2.8.19",
@@ -60,6 +63,7 @@
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.20",
     "globals": "^16.3.0",
+    "jsdom": "^31.0.1",
     "mongodb-memory-server": "^10.2.0",
     "prettier": "^3.6.2",
     "supertest": "^7.1.4",
