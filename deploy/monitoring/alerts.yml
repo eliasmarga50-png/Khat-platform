@@ -1,0 +1,26 @@
+groups:
+  - name: khat-platform-alerts
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service {{ $labels.instance }} is unreachable"
+
+      - alert: High5xxErrorRate
+        expr: sum(rate(http_requests_total{status_code=~"5.."}[5m])) by (job) / sum(rate(http_requests_total[5m])) by (job) > 0.05
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "5xx error rate exceeds 5% on {{ $labels.job }}"
+
+      - alert: HighRequestLatencyP95
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, job)) > 1.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 latency above 1.5s on {{ $labels.job }}"
