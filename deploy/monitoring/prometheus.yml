@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: 'khat-services'
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - gateway:4000
+          - identity:4001
+          - listings:4002
+          - trading:4003
+          - payments:4004
+          - notifications:4005
